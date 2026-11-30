@@ -1,0 +1,7 @@
+//! Project package (`*.acsproj/`) and single-file transfer between machines (Pack / Unpack).
+mod hash;
+pub mod pack;
+pub mod package;
+
+pub use pack::{pack, unpack, ManifestEntry, PackError, PackManifest, PackOptions, UnpackOutcome};
+pub use package::{ProjectError, ProjectManifest, ProjectPackage};

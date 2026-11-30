@@ -1,0 +1,337 @@
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+use crate::hash::copy_hashed;
+use crate::package::{now, read_manifest, safe_name, ProjectError, ProjectPackage, EXTENSION};
+
+pub const PACK_FORMAT_VERSION: u32 = 1;
+const MANIFEST: &str = "manifest.json";
+const STORED_EXT: &[&str] = &[
+    "mp4", "mov", "mkv", "webm", "wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "png", "jpg", "jpeg", "webp", "zip",
+];
+
+#[derive(Debug, Clone)]
+pub struct PackOptions {
+    /// Copy linked external files into the pack.
+    pub collect_external: bool,
+    pub include_snapshots: bool,
+    /// Global-library assets are referenced by hash only (relinked on the other machine).
+    pub exclude_global_assets: bool,
+    /// Short machine label used in the pack file name (e.g. "G", "C").
+    pub machine_label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestEntry {
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalAsset {
+    pub asset_id: String,
+    pub pack_path: String,
+    pub file_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackManifest {
+    pub format_version: u32,
+    pub project_id: String,
+    pub name: String,
+    pub revision: u64,
+    pub sync_id: String,
+    /// All sync ids of the packed project, oldest first (includes `sync_id`).
+    pub lineage: Vec<String>,
+    pub machine: String,
+    pub created_at: String,
+    pub app_version: String,
+    pub entries: Vec<ManifestEntry>,
+    pub external_assets: Vec<ExternalAsset>,
+    /// File name of the pack as written (not stored inside the archive).
+    #[serde(skip)]
+    pub file_name: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnpackOutcome {
+    Imported { path: PathBuf },
+    Replaced { path: PathBuf, backup: PathBuf },
+    /// Both machines edited since the last common sync. Nothing was changed.
+    Diverged { local_revision: u64, pack_revision: u64 },
+    /// The local project already contains this pack's state (same or older pack). Nothing was changed.
+    UpToDate { path: PathBuf },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PackError {
+    #[error("file {path} is corrupted")]
+    HashMismatch { path: String },
+    #[error("pack file is truncated or damaged")]
+    Truncated,
+    #[error("pack file was not finished writing")]
+    Incomplete,
+    #[error("pack format {found} is newer than this app supports")]
+    UnsupportedSchema { found: u32 },
+    #[error(transparent)]
+    Project(#[from] ProjectError),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl From<rusqlite::Error> for PackError {
+    fn from(e: rusqlite::Error) -> Self {
+        PackError::Project(e.into())
+    }
+}
+
+fn excluded(rel: &str, opts: &PackOptions) -> bool {
+    rel == "project.lock"
+        || rel.starts_with("cache/")
+        || rel.ends_with("-wal")
+        || rel.ends_with("-shm")
+        || rel.ends_with("-journal")
+        || rel.ends_with(".partial")
+        || (!opts.include_snapshots && rel.starts_with("snapshots/"))
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let p = e.path();
+        if e.file_type()?.is_dir() {
+            walk(root, &p, out)?;
+        } else {
+            let rel = p.strip_prefix(root).expect("walk stays under root");
+            out.push(rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
+        }
+    }
+    Ok(())
+}
+
+fn method_for(path: &str) -> CompressionMethod {
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if STORED_EXT.contains(&ext.as_str()) { CompressionMethod::Stored } else { CompressionMethod::Deflated }
+}
+
+fn add_file<W: Write + io::Seek>(zip: &mut ZipWriter<W>, name: &str, src: &Path) -> Result<ManifestEntry, PackError> {
+    let o = SimpleFileOptions::default().compression_method(method_for(name)).large_file(true);
+    zip.start_file(name, o).map_err(io::Error::other)?;
+    let (sha256, size) = copy_hashed(&mut File::open(src)?, zip)?;
+    Ok(ManifestEntry { path: name.to_string(), sha256, size })
+}
+
+/// Pack a closed project into `<out_dir>/<name>_rev<N>_<machine>_<date>.acspack`.
+pub fn pack(project_dir: &Path, out_dir: &Path, opts: &PackOptions) -> Result<PackManifest, PackError> {
+    let mut pkg = ProjectPackage::open(project_dir)?;
+    let manifest = pkg.manifest()?;
+    let revision = pkg.revision()?;
+    let previous_sync = pkg.last_sync_revision()?;
+    let sync_id = ulid::Ulid::new().to_string();
+
+    // Record the sync point inside the db that travels with the pack.
+    pkg.conn().execute(
+        "INSERT INTO sync_points(sync_id, revision, machine, at) VALUES (?1, ?2, ?3, ?4)",
+        params![sync_id, revision, opts.machine_label, now()],
+    )?;
+    pkg.conn().execute("UPDATE project_meta SET last_sync_revision = ?1", [revision])?;
+    let result = write_pack(&mut pkg, &manifest, revision, &sync_id, out_dir, opts);
+    if result.is_err() {
+        // Roll back the sync point so lineage only names packs that exist.
+        let _ = pkg.conn().execute("DELETE FROM sync_points WHERE sync_id = ?1", [&sync_id]);
+        let _ = pkg.conn().execute("UPDATE project_meta SET last_sync_revision = ?1", [previous_sync]);
+    }
+    pkg.close()?;
+    result
+}
+
+fn write_pack(
+    pkg: &mut ProjectPackage,
+    manifest: &crate::ProjectManifest,
+    revision: u64,
+    sync_id: &str,
+    out_dir: &Path,
+    opts: &PackOptions,
+) -> Result<PackManifest, PackError> {
+    let lineage = pkg.lineage()?;
+    let externals: Vec<(String, String, String)> = if opts.collect_external {
+        let mut st = pkg.conn().prepare("SELECT id, abs_path, file_name FROM assets WHERE storage='external'")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+        rows
+    } else {
+        Vec::new()
+    };
+    pkg.checkpoint()?;
+
+    let dir = pkg.dir().to_path_buf();
+    let mut files = Vec::new();
+    walk(&dir, &dir, &mut files)?;
+    files.retain(|f| !excluded(f, opts));
+    files.sort();
+
+    let date = chrono::Utc::now().format("%Y-%m-%d");
+    let file_name =
+        format!("{}_rev{}_{}_{}.acspack", safe_name(&manifest.name), revision, safe_name(&opts.machine_label), date);
+    let final_path = out_dir.join(&file_name);
+    let partial = out_dir.join(format!("{file_name}.partial"));
+
+    let write = || -> Result<PackManifest, PackError> {
+        let mut zip = ZipWriter::new(BufWriter::new(File::create(&partial)?));
+        let mut entries = Vec::new();
+        for f in &files {
+            entries.push(add_file(&mut zip, f, &dir.join(f))?);
+        }
+        let mut external_assets = Vec::new();
+        for (id, abs, name) in &externals {
+            let pack_path = format!("external/{id}/{name}");
+            entries.push(add_file(&mut zip, &pack_path, Path::new(abs))?);
+            external_assets.push(ExternalAsset { asset_id: id.clone(), pack_path, file_name: name.clone() });
+        }
+        let m = PackManifest {
+            format_version: PACK_FORMAT_VERSION,
+            project_id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            revision,
+            sync_id: sync_id.to_string(),
+            lineage,
+            machine: opts.machine_label.clone(),
+            created_at: now(),
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            entries,
+            external_assets,
+            file_name: file_name.clone(),
+        };
+        zip.start_file(MANIFEST, SimpleFileOptions::default()).map_err(io::Error::other)?;
+        zip.write_all(&serde_json::to_vec_pretty(&m).map_err(io::Error::other)?)?;
+        let w = zip.finish().map_err(io::Error::other)?;
+        w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        fs::rename(&partial, &final_path)?;
+        Ok(m)
+    };
+    let r = write();
+    if r.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    r
+}
+
+fn read_pack_manifest(zip: &mut ZipArchive<File>) -> Result<PackManifest, PackError> {
+    let mut s = String::new();
+    zip.by_name(MANIFEST).map_err(|_| PackError::Truncated)?.read_to_string(&mut s).map_err(|_| PackError::Truncated)?;
+    let probe: serde_json::Value = serde_json::from_str(&s).map_err(|_| PackError::Truncated)?;
+    let found = probe.get("format_version").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    if found > PACK_FORMAT_VERSION {
+        return Err(PackError::UnsupportedSchema { found });
+    }
+    serde_json::from_value(probe).map_err(|_| PackError::Truncated)
+}
+
+fn extract_verified(zip: &mut ZipArchive<File>, m: &PackManifest, into: &Path) -> Result<(), PackError> {
+    for e in &m.entries {
+        let mut entry = zip.by_name(&e.path).map_err(|_| PackError::Truncated)?;
+        let dest = into.join(&e.path);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut out = File::create(&dest)?;
+        let (sha, size) =
+            copy_hashed(&mut entry, &mut out).map_err(|_| PackError::HashMismatch { path: e.path.clone() })?;
+        if sha != e.sha256 || size != e.size {
+            return Err(PackError::HashMismatch { path: e.path.clone() });
+        }
+    }
+    Ok(())
+}
+
+/// Move collected external files into the package and repoint their asset rows.
+fn adopt_externals(dir: &Path, m: &PackManifest) -> Result<(), PackError> {
+    if m.external_assets.is_empty() {
+        return Ok(());
+    }
+    let conn = storage::open_project_db(&dir.join("project.db")).map_err(ProjectError::from)?;
+    for x in &m.external_assets {
+        let rel = format!("assets/external/{}/{}", x.asset_id, x.file_name);
+        let dest = dir.join(&rel);
+        fs::create_dir_all(dest.parent().expect("has parent"))?;
+        fs::rename(dir.join(&x.pack_path), &dest)?;
+        conn.execute(
+            "UPDATE assets SET storage='project', rel_path=?1, abs_path=NULL WHERE id=?2",
+            params![rel, x.asset_id],
+        )?;
+    }
+    storage::checkpoint_and_close(conn).map_err(ProjectError::from)?;
+    let _ = fs::remove_dir_all(dir.join("external"));
+    Ok(())
+}
+
+/// Find where this pack's project lives (or should live) under `root`.
+fn target_dir(root: &Path, m: &PackManifest) -> (PathBuf, bool) {
+    let base = safe_name(&m.name);
+    for i in 1.. {
+        let name = if i == 1 { format!("{base}.{EXTENSION}") } else { format!("{base} ({i}).{EXTENSION}") };
+        let p = root.join(name);
+        match read_manifest(&p) {
+            Ok(existing) if existing.id == m.project_id => return (p, true),
+            Ok(_) => continue,
+            Err(_) if p.exists() => continue,
+            Err(_) => return (p, false),
+        }
+    }
+    unreachable!()
+}
+
+pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, PackError> {
+    if pack_file.to_string_lossy().ends_with(".partial") {
+        return Err(PackError::Incomplete);
+    }
+    let mut zip = ZipArchive::new(File::open(pack_file)?).map_err(|_| PackError::Truncated)?;
+    let m = read_pack_manifest(&mut zip)?;
+
+    let temp = projects_root.join(format!(".unpack-{}", ulid::Ulid::new()));
+    fs::create_dir_all(&temp)?;
+    let staged = extract_verified(&mut zip, &m, &temp).and_then(|_| adopt_externals(&temp, &m));
+    if let Err(e) = staged {
+        let _ = fs::remove_dir_all(&temp);
+        return Err(e);
+    }
+
+    let (target, exists) = target_dir(projects_root, &m);
+    if !exists {
+        fs::rename(&temp, &target)?;
+        return Ok(UnpackOutcome::Imported { path: target });
+    }
+
+    let decision = (|| -> Result<UnpackOutcome, PackError> {
+        let local = ProjectPackage::open(&target)?;
+        let lineage = local.lineage()?;
+        let (rev, synced) = (local.revision()?, local.last_sync_revision()?);
+        local.close()?;
+        if lineage.contains(&m.sync_id) {
+            return Ok(UnpackOutcome::UpToDate { path: target.clone() });
+        }
+        let clean = rev == synced;
+        let descends = lineage.last().is_some_and(|last| m.lineage.contains(last));
+        if !(clean && descends) {
+            return Ok(UnpackOutcome::Diverged { local_revision: rev, pack_revision: m.revision });
+        }
+        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S%.3f");
+        let backup = target.with_file_name(format!(
+            "{}.backup-{stamp}",
+            target.file_name().expect("has name").to_string_lossy()
+        ));
+        fs::rename(&target, &backup)?;
+        fs::rename(&temp, &target)?;
+        Ok(UnpackOutcome::Replaced { path: target.clone(), backup })
+    })();
+    if temp.exists() {
+        let _ = fs::remove_dir_all(&temp);
+    }
+    decision
+}
