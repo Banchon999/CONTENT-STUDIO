@@ -1,0 +1,16 @@
+[package]
+name = "core-app"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+ipc = { path = "../ipc" }
+queue = { path = "../queue" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "io-util"] }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+storage = { path = "../storage" }
+tempfile = "3"

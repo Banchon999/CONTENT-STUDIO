@@ -1,0 +1,74 @@
+use interprocess::local_socket::tokio::Listener;
+use interprocess::local_socket::{ListenerOptions, Name};
+
+/// Where a server listens. Windows: named pipe `\\.\pipe\<name>`. Unix: socket file in the temp dir.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Address {
+    id: String,
+}
+
+impl Address {
+    pub fn unique(prefix: &str) -> Address {
+        let mut b = [0u8; 8];
+        getrandom::fill(&mut b).expect("os randomness");
+        Address { id: format!("{prefix}-{}", hex::encode(b)) }
+    }
+
+    pub fn from_client_path(path: &str) -> Address {
+        #[cfg(windows)]
+        let id = path.trim_start_matches(r"\\.\pipe\").to_string();
+        #[cfg(not(windows))]
+        let id = std::path::Path::new(path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        Address { id }
+    }
+
+    /// The path a client opens (also what the Python worker receives in `ACS_IPC_ADDRESS`).
+    pub fn client_path(&self) -> String {
+        #[cfg(windows)]
+        return format!(r"\\.\pipe\{}", self.id);
+        #[cfg(not(windows))]
+        return std::env::temp_dir().join(format!("{}.sock", self.id)).to_string_lossy().to_string();
+    }
+
+    pub(crate) fn name(&self) -> std::io::Result<Name<'static>> {
+        #[cfg(windows)]
+        {
+            use interprocess::local_socket::{GenericNamespaced, ToNsName};
+            self.id.clone().to_ns_name::<GenericNamespaced>()
+        }
+        #[cfg(not(windows))]
+        {
+            use interprocess::local_socket::{GenericFilePath, ToFsName};
+            self.client_path().to_fs_name::<GenericFilePath>()
+        }
+    }
+
+    pub(crate) fn listen(&self) -> std::io::Result<Listener> {
+        #[cfg(not(windows))]
+        let _ = std::fs::remove_file(self.client_path());
+        let opts = ListenerOptions::new().name(self.name()?);
+        #[cfg(windows)]
+        let opts = {
+            use interprocess::os::windows::local_socket::ListenerOptionsExt;
+            use interprocess::os::windows::security_descriptor::SecurityDescriptor;
+            // Protected DACL: full access for the owner (the current user) and SYSTEM only.
+            let sddl = widestring::U16CString::from_str("D:P(A;;GA;;;OW)(A;;GA;;;SY)").expect("static sddl");
+            opts.security_descriptor(SecurityDescriptor::deserialize(&sddl)?)
+        };
+        let listener = opts.create_tokio()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(self.client_path(), std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(listener)
+    }
+
+    pub(crate) fn cleanup(&self) {
+        #[cfg(not(windows))]
+        let _ = std::fs::remove_file(self.client_path());
+    }
+}

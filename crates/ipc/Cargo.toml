@@ -1,0 +1,17 @@
+[package]
+name = "ipc"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+interprocess = { version = "2", features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "time", "sync", "net"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+getrandom = "0.3"
+hex = "0.4"
+
+[target."cfg(windows)".dependencies]
+widestring = "1"
