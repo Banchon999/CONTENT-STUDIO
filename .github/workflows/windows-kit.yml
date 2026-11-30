@@ -73,8 +73,10 @@ jobs:
           bin/render-bench.exe --machine ci --seconds 20 | Tee-Object ../ci-checks/render.json
           bin/font_check.exe "$PWD/../ci-checks/fonts" | Tee-Object ../ci-checks/fonts.jsonl
           $env:ACS_EXIT_AFTER_READY = "1"; $env:ACS_STARTUP_LOG = "$PWD/../ci-checks/startup.jsonl"
-          $p = Start-Process bin/acs-desktop.exe -PassThru
-          if (-not $p.WaitForExit(90000)) { $p.Kill(); "desktop did not report within 90 s" | Tee-Object ../ci-checks/startup-error.txt }
+          foreach ($i in 1..3) {   # first run is cold (Defender scan, WebView2 first init); 2-3 are warm
+            $p = Start-Process bin/acs-desktop.exe -PassThru
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); "run $i did not report within 90 s" | Tee-Object -Append ../ci-checks/startup-error.txt }
+          }
           Get-Content ../ci-checks/startup.jsonl -ErrorAction SilentlyContinue
           Remove-Item Env:ACS_EXIT_AFTER_READY, Env:ACS_STARTUP_LOG
 

@@ -19,15 +19,19 @@ ink checks for ปู่ / ป่า / น้ำ.
 
 | Font | Cloud Linux (libass 0.17.1) | G (Windows) | C (Windows) |
 |---|---|---|---|
-| Sarabun (bundled, OFL) | ✗ fails ที่, ญี่ | PENDING-USER | PENDING-USER |
-| Noto Sans Thai (bundled, OFL) | ✗ fails ที่, ญี่ | PENDING-USER | PENDING-USER |
+| Sarabun (bundled, OFL) | ✗ fails ที่, ญี่ | CI runner (FFmpeg 9.1 gyan full): ✓ visually correct · G/C PENDING-USER | PENDING-USER |
+| Noto Sans Thai (bundled, OFL) | ✗ fails ที่, ญี่ | CI runner: ✓ visually correct · G/C PENDING-USER | PENDING-USER |
 | Loma (TLWG) | ✓ | not on Windows | not on Windows |
-| Leelawadee UI (Windows) | n/a | PENDING-USER | PENDING-USER |
-| Tahoma (Windows) | n/a | PENDING-USER | PENDING-USER |
+| Leelawadee UI (Windows) | n/a | CI runner: check flags น้ำ but the image is correct (check too strict for this font) | PENDING-USER |
+| Tahoma (Windows) | n/a | CI runner: ✓ visually correct | PENDING-USER |
 
 Run on each Windows machine (FFmpeg full build on PATH):
 `cargo run --release -p subtitles --example font_check -- spikes\results\thai-subtitles\<G or C>`
 and **look at the PNGs** — the automated check is a guard, the eye is the final judge.
+
+**Windows result (GitHub windows-latest, FFmpeg 9.1 gyan.dev full, via the test-kit workflow):** all four fonts render
+ที่ / ญี่ปุ่น / น้ำ / ปู่ correctly — the libass problem is specific to the Linux build (libass 0.17.1). On Windows the
+bundled Sarabun / Noto Sans Thai are usable; keep `check_thai_marks` as a startup guard.
 
 ## Options for ADR-017 (decide after the Windows run)
 
