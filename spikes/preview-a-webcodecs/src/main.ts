@@ -69,14 +69,22 @@ const gl = canvas.getContext("webgl2", { alpha: false, desynchronized: true })!;
 const prog = (() => {
   const vs = `#version 300 es
   in vec2 p; uniform vec4 r; out vec2 uv;
-  void main(){ uv = vec2(p.x, 1.0 - p.y); vec2 xy = r.xy + p * r.zw; gl_Position = vec4(xy * 2.0 - 1.0, 0, 1); gl_Position.y *= -1.0; }`;
+  void main(){ uv = p; vec2 xy = r.xy + p * r.zw; gl_Position = vec4(xy * 2.0 - 1.0, 0, 1); gl_Position.y *= -1.0; }`;
   const fs = `#version 300 es
   precision mediump float; in vec2 uv; uniform sampler2D t; out vec4 o; void main(){ o = texture(t, uv); }`;
-  const mk = (type: number, src: string) => { const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  // Texture row 0 is the top of the image, so uv = p (no flip). Fail loudly on any compile/link error.
+  const mk = (type: number, src: string) => {
+    const s = gl.createShader(type)!;
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error("shader: " + gl.getShaderInfoLog(s));
+    return s;
+  };
   const p = gl.createProgram()!;
   gl.attachShader(p, mk(gl.VERTEX_SHADER, vs));
   gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
   gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error("program: " + gl.getProgramInfoLog(p));
   return p;
 })();
 gl.useProgram(prog);
@@ -99,6 +107,23 @@ function drawQuad(tex: WebGLTexture, [x, y, w, h]: number[]) {
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.uniform4f(uRect, x / OUT_W, y / OUT_H, w / OUT_W, h / OUT_H);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+/** Guard: draw a texture whose top half is red and bottom half blue; the canvas top must read red. */
+function orientationOk(): boolean {
+  const c = new OffscreenCanvas(4, 4);
+  const x = c.getContext("2d")!;
+  x.fillStyle = "#f00";
+  x.fillRect(0, 0, 4, 2);
+  x.fillStyle = "#00f";
+  x.fillRect(0, 2, 4, 2);
+  const t = newTex();
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  drawQuad(t, [0, 0, OUT_W, OUT_H]);
+  const px = new Uint8Array(4);
+  gl.readPixels(OUT_W / 2, OUT_H - 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // GL origin is bottom-left: this is the top row
+  gl.deleteTexture(t);
+  return px[0] > 200 && px[2] < 50;
 }
 
 // Text overlay (Thai), re-rendered only when the text changes.
@@ -265,6 +290,7 @@ async function scrub(tracks: Track[]) {
     (window as any).__results = { error: "no WebCodecs" };
     return;
   }
+  const orientation_ok = orientationOk();
   const tracks = await Promise.all([0, 1, 2].map(makeTrack));
   const hw = await VideoDecoder.isConfigSupported({ ...tracks[0].config, hardwareAcceleration: "prefer-hardware" });
   const actx = new AudioContext();
@@ -278,7 +304,8 @@ async function scrub(tracks: Track[]) {
     option: "A-webcodecs-webgl2", render: RENDER, aspect: ASPECT, codec: CODEC, hw_preference: HW, output: `${OUT_W}x${OUT_H}`, seconds: SECONDS,
     user_agent: navigator.userAgent, hw_decode_supported: hw.supported, codec_string: tracks[0].config.codec, ...play, ...sc,
     ticks: stats.ticks, decoded: stats.decoded, first_ts: stats.first_ts, chunk_ts: stats.chunk_ts, presented0: tracks[0].presented.size, compose_avg_ms: +(stats.compose_ms / Math.max(stats.ticks, 1)).toFixed(2),
-    pass: play.dropped_pct < 1 && sc.scrub_p95_ms < 150 && play.av_drift_max_ms <= 40,
+    orientation_ok,
+    pass: orientation_ok && play.dropped_pct < 1 && sc.scrub_p95_ms < 150 && play.av_drift_max_ms <= 40,
   };
   (window as any).__results = results;
   log(JSON.stringify(results, null, 2));

@@ -35,6 +35,8 @@ pub struct FfmpegCaps {
 pub enum CapsError {
     #[error("ffmpeg is missing required features: {0:?}")]
     Missing(Vec<String>),
+    #[error("could not parse `ffmpeg {listing}` output ({parsed} names); first lines: {sample:?}")]
+    Unparsed { listing: String, parsed: usize, sample: Vec<String> },
     #[error("could not run ffmpeg: {0}")]
     Run(#[from] std::io::Error),
 }
@@ -106,7 +108,15 @@ fn encodes(ffmpeg: &Path, encoder: &str) -> bool {
 pub fn probe_capabilities(ffmpeg: &Path) -> Result<FfmpegCaps, CapsError> {
     let version = run(ffmpeg, &["-hide_banner", "-version"])?.lines().next().unwrap_or("").to_string();
     let encoders = parse_encoders(&run(ffmpeg, &["-hide_banner", "-encoders"])?);
-    let filters = parse_filters(&run(ffmpeg, &["-hide_banner", "-filters"])?);
+    let filters_text = run(ffmpeg, &["-hide_banner", "-filters"])?;
+    let filters = parse_filters(&filters_text);
+    if filters.len() < 50 {
+        return Err(CapsError::Unparsed {
+            listing: "-filters".into(),
+            parsed: filters.len(),
+            sample: filters_text.lines().take(14).map(str::to_string).collect(),
+        });
+    }
     check_required(&encoders, &filters)?;
     let hw = [HwEncoder::Nvenc, HwEncoder::Qsv, HwEncoder::Amf]
         .into_iter()
