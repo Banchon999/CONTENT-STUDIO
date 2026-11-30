@@ -9,7 +9,8 @@ from ai_worker.services.tts.base import TtsRequest
 from ai_worker.services.tts.edge import EdgeTtsProvider
 from ai_worker.services.tts.normalize_th import normalize
 
-SCRIPT = Path(__file__).resolve().parents[4] / "spikes" / "tts-bakeoff" / "script_th.txt"
+SCRIPT = next(p / "spikes" / "tts-bakeoff" / "script_th.txt" for p in Path(__file__).resolve().parents
+              if (p / "spikes" / "tts-bakeoff" / "script_th.txt").exists())  # repo or test-kit layout
 
 
 @pytest.mark.live

@@ -1,0 +1,45 @@
+﻿AI Content Studio — ชุดทดสอบ M0 (Windows)
+=========================================
+
+ไม่ต้องติดตั้ง Rust / Node / FFmpeg — ทุกอย่างอยู่ในโฟลเดอร์นี้แล้ว
+ต้องมีแค่: Windows 10/11 64-bit, อินเทอร์เน็ต (ครั้งแรก), Microsoft Edge
+ทำบนเครื่อง G (NVIDIA) และเครื่อง C (Intel) — แตกไฟล์ zip แยกกันคนละเครื่อง
+
+⚠ Windows อาจขึ้น "Windows protected your PC" เพราะโปรแกรมไม่ได้เซ็นชื่อ (ใช้ส่วนตัว)
+   กด "More info" → "Run anyway"
+⚠ วางโฟลเดอร์ไว้ในที่ที่ไม่ได้ Sync อัตโนมัติ (เช่น C:\ACS-Test ไม่ใช่ใน Google Drive/OneDrive)
+   และควรมีพื้นที่ว่าง 8 GB (การทดสอบ Pack สร้างไฟล์ 2 GB ชั่วคราว)
+
+ขั้นตอน (ดับเบิลคลิกตามลำดับ)
+-----------------------------
+0-SETUP.bat         ติดตั้ง Python + ตัว AI (ครั้งแรกเท่านั้น) และถามว่าเครื่องนี้คือ G หรือ C
+1-AUTO-TESTS.bat    วัดอัตโนมัติ ~5–10 นาที: Pack 2 GB, เวลาเปิดแอป, Export คลิป 60 วินาที, ฟอนต์ซับไทย
+                    ⭐ เมื่อเสร็จจะเปิดโฟลเดอร์รูป — ดูว่าวรรณยุกต์บน ที่ / ญี่ปุ่น / น้ำ / ปู่ ครบไหม
+2-MCP-SETUP.bat     ลงทะเบียน AI Desktop (Claude Code, Claude Desktop, OpenCode, Cursor, Antigravity)
+                    ทำตามไฟล์ .txt ของแต่ละแอปในโฟลเดอร์ที่เปิดขึ้นมา
+3-MCP-SERVE.bat     เปิดค้างไว้ระหว่างลองสั่งงาน AI (แทน Studio)
+                    ข้อความที่ใช้สั่ง AI อยู่ท้ายไฟล์นี้
+4-MCP-STATUS.bat    ดูว่า AI แต่ละตัวส่งงานกลับมาแล้วหรือยัง
+5-TTS.bat           ทดสอบเสียงพากย์ Edge TTS แล้วเปิดโฟลเดอร์เสียงให้ฟัง
+                    ให้คะแนนใน spikes\tts-bakeoff\rubric.md
+6-PREVIEW-A.bat     ทดสอบ Preview ใน Edge (2 รอบ: แนวตั้ง / แนวนอน) — คัดลอกผล JSON ใส่ไฟล์ตามที่บอก
+7-PREVIEW-B.bat     ทดสอบส่งเฟรมเข้าแอป (~15 วินาที)
+8-SEND-RESULTS.bat  รวมผลเป็น results-G.zip หรือ results-C.zip → ส่งกลับมาในแชท
+
+ข้อความสั่งงาน AI (คัดลอกไปวางใน Claude Code / OpenCode ฯลฯ)
+------------------------------------------------------------
+ใช้เครื่องมือของ ai-content-studio:
+1) เรียก handoff_list_assigned_tasks
+2) เลือกงานแรก แล้วเรียก handoff_claim_task
+3) เรียก handoff_get_task เพื่ออ่าน objective และ expected_output_schema
+4) เขียนสคริปต์ตาม objective เป็นภาษาไทย
+5) ส่งผลด้วย handoff_submit_result โดย result ต้องตรงกับ expected_output_schema
+ถ้าส่งแล้วถูกปฏิเสธ ให้อ่านข้อความ error แล้วแก้แล้วส่งใหม่
+
+ทดสอบกรณี Studio ไม่ได้เปิด: ปิดหน้าต่าง 3-MCP-SERVE แล้วสั่ง AI เรียก project_list
+→ ต้องได้ข้อความ "AI Content Studio is not running. Open the app and try again."
+
+หลังทดสอบเสร็จ ลบโฟลเดอร์ mcp-dev ทิ้ง (มี token เก็บแบบข้อความธรรมดา)
+
+ส่วนที่ไม่ได้อยู่ในชุดนี้: การวัดความแม่นเวลาของคำ (ถอดเสียง) ต้องทำ Label ใน Audacity
+ดูขั้นตอนที่ spikes\stt-bench\ (ทำทีหลังได้ ไม่เร่ง)

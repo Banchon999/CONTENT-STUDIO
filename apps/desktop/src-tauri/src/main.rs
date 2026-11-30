@@ -36,13 +36,25 @@ fn status_name(s: &WorkerStatus) -> &'static str {
     }
 }
 
+fn venv_python(venv: PathBuf) -> PathBuf {
+    if cfg!(windows) { venv.join("Scripts/python.exe") } else { venv.join("bin/python") }
+}
+
+/// `ACS_PYTHON`, else an `ai-worker/.venv` next to (or one level above) the executable (test kit layout),
+/// else the repo's dev venv.
 fn python_path() -> PathBuf {
     if let Ok(p) = std::env::var("ACS_PYTHON") {
         return p.into();
     }
-    // Dev layout: the repo's uv-managed venv.
-    let venv = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../python/ai-worker/.venv");
-    if cfg!(windows) { venv.join("Scripts/python.exe") } else { venv.join("bin/python") }
+    if let Ok(exe) = std::env::current_exe() {
+        for dir in exe.ancestors().skip(1).take(2) {
+            let p = venv_python(dir.join("ai-worker").join(".venv"));
+            if p.exists() {
+                return p;
+            }
+        }
+    }
+    venv_python(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../python/ai-worker/.venv"))
 }
 
 /// Preview spike B (M0): which benchmark the UI should run (`ACS_SPIKE=preview-b`), if any.

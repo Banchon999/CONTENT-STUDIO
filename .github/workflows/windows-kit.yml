@@ -1,0 +1,84 @@
+name: windows-test-kit
+# Builds the M0 Windows test kit (.exe files + scripts + FFmpeg + uv) and runs self-checks on a real Windows runner.
+on:
+  push:
+    branches: [claude/vigilant-turing-3xaqtw]
+  workflow_dispatch:
+
+jobs:
+  kit:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build desktop app + tools
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -C apps/desktop tauri build --no-bundle
+          cargo build --release -p mcp-gateway -p mcp-bridge -p render -p project --bins
+          cargo build --release -p subtitles --example font_check
+
+      - name: Build preview page
+        working-directory: spikes/preview-a-webcodecs
+        run: |
+          npm ci --no-audit --no-fund
+          npx vite build
+
+      - name: Assemble kit
+        run: |
+          $k = "kit/ACS-M0-TestKit"
+          New-Item -ItemType Directory -Force "$k/bin","$k/tools","$k/scripts","$k/spikes","$k/ai-worker","$k/results" | Out-Null
+          Copy-Item tools/m0-kit/* $k -Recurse -Force
+          Copy-Item spikes/ipc-startup/measure.ps1 "$k/scripts/"
+          foreach ($e in "acs-desktop","acs-mcp","acs-studio-dev","render-bench","pack-bench") { Copy-Item "target/release/$e.exe" "$k/bin/" }
+          Copy-Item target/release/examples/font_check.exe "$k/bin/"
+          Copy-Item assets/fonts "$k/fonts" -Recurse
+          Copy-Item python/ai-worker/pyproject.toml, python/ai-worker/uv.lock, python/ai-worker/README* "$k/ai-worker/" -ErrorAction SilentlyContinue
+          Copy-Item python/ai-worker/src, python/ai-worker/tests "$k/ai-worker/" -Recurse
+          foreach ($d in "tts-bakeoff","stt-bench","preview-common","mcp-probe") { Copy-Item "spikes/$d" "$k/spikes/" -Recurse }
+          Remove-Item "$k/spikes/tts-bakeoff/out" -Recurse -ErrorAction SilentlyContinue
+          Copy-Item spikes/preview-a-webcodecs/dist "$k/preview-a" -Recurse
+          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-gpl-7.1.zip -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip ffx
+          New-Item -ItemType Directory "$k/ffmpeg/bin" | Out-Null
+          Copy-Item (Get-ChildItem ffx -Recurse -Filter ffmpeg.exe).FullName, (Get-ChildItem ffx -Recurse -Filter ffprobe.exe).FullName "$k/ffmpeg/bin/"
+          Copy-Item (Get-ChildItem ffx -Recurse -Filter LICENSE.txt | Select-Object -First 1).FullName "$k/ffmpeg/LICENSE.txt"
+          Invoke-WebRequest https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip -OutFile uv.zip
+          Expand-Archive uv.zip uvx
+          Copy-Item (Get-ChildItem uvx -Recurse -Filter uv.exe).FullName "$k/tools/"
+          "built from $env:GITHUB_SHA on $(Get-Date -Format s)Z" | Out-File "$k/VERSION.txt"
+
+      - name: Self-check on this Windows runner (no GPU)
+        working-directory: kit/ACS-M0-TestKit
+        env: { PATH_PREFIX: "" }
+        run: |
+          $env:PATH = "$PWD\ffmpeg\bin;$PWD\tools;$env:PATH"
+          New-Item -ItemType Directory -Force ../ci-checks | Out-Null
+          tools/uv.exe sync --project ai-worker
+          bin/pack-bench.exe --machine ci --gb 1 | Tee-Object ../ci-checks/pack.json
+          bin/render-bench.exe --machine ci --seconds 20 | Tee-Object ../ci-checks/render.json
+          bin/font_check.exe "$PWD/../ci-checks/fonts" | Tee-Object ../ci-checks/fonts.jsonl
+          $env:ACS_EXIT_AFTER_READY = "1"; $env:ACS_STARTUP_LOG = "$PWD/../ci-checks/startup.jsonl"
+          $p = Start-Process bin/acs-desktop.exe -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); "desktop did not report within 90 s" | Tee-Object ../ci-checks/startup-error.txt }
+          Get-Content ../ci-checks/startup.jsonl -ErrorAction SilentlyContinue
+          Remove-Item Env:ACS_EXIT_AFTER_READY, Env:ACS_STARTUP_LOG
+          Remove-Item ai-worker/.venv -Recurse -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ACS-M0-TestKit-windows
+          path: kit/ACS-M0-TestKit
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-windows-checks
+          path: kit/ci-checks

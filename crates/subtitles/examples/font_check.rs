@@ -36,7 +36,15 @@ fn available(family: &str, bundled: &Path) -> bool {
 
 fn main() {
     let ffmpeg = render::locate_ffmpeg().expect("ffmpeg");
-    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+    // Test kit layout: a `fonts` folder next to (or above) the exe; dev layout: the repo's assets/fonts.
+    let exe = std::env::current_exe().unwrap();
+    let fonts = exe
+        .ancestors()
+        .skip(1)
+        .take(2)
+        .map(|d| d.join("fonts"))
+        .find(|d| d.is_dir())
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts"));
     let out: PathBuf = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("acs-font-check"));
     std::fs::create_dir_all(&out).unwrap();
     for font in CANDIDATES {

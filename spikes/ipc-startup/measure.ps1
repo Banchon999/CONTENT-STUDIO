@@ -1,10 +1,10 @@
 # Task 4 — measure startup on a Windows machine (G or C) and check the token is not exposed.
 # Prereq (from repo root):  cd python/ai-worker; uv sync; cd ../../apps/desktop; pnpm install; pnpm tauri build --no-bundle
 # Run:                      pwsh spikes/ipc-startup/measure.ps1 -Machine G
-param([string]$Machine = "G", [int]$Runs = 10)
+param([string]$Machine = "G", [int]$Runs = 10, [string]$Exe = "", [string]$OutDir = $PSScriptRoot)
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot/../.."
-$exe = Join-Path $root "target/release/acs-desktop.exe"
+$exe = if ($Exe) { $Exe } else { Join-Path $root "target/release/acs-desktop.exe" }
 if (-not (Test-Path $exe)) { throw "Build first: pnpm -C apps/desktop tauri build --no-bundle" }
 $log = New-TemporaryFile
 
@@ -33,4 +33,4 @@ $result = [pscustomobject]@{
   worker_seen = [bool]$py; token_on_cmdline = [bool]$tokenLike
 }
 $result | Format-List
-$result | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $PSScriptRoot "result-$Machine.json")
+$result | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $OutDir "startup-$Machine.json")
