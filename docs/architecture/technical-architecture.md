@@ -1,16 +1,29 @@
 # AI Content Studio
-## Technical Architecture v2.1
+## Technical Architecture v2.2
 
 **Document Type:** Software Architecture Specification
-**Version:** 2.1 (revised from v2.0)
+**Version:** 2.2 (revised from v2.1)
 **Target Platform:** Windows 10/11 x64 Desktop
+**Usage:** Personal (ผู้ใช้คนเดียว, ไม่แจกจ่าย/ไม่ขาย)
 **Architecture:** Local-first, Modular, AI-native
 **AI Desktop Integration:** Level 2 — Task Handoff
 **Status:** Architecture Baseline — Draft for Review
 
 ---
 
-# 0. Change Log (v2.0 → v2.1)
+# 0. Change Log
+
+## 0.1 v2.1 → v2.2
+
+| # | การเปลี่ยนแปลง | เหตุผล |
+|---|---|---|
+| D1 | กำหนด Primary Use Case: **คลิปสั้น** + **คลิปแนวเล่าเรื่อง** และเพิ่ม Scene Model, Word Timing, Platform Presets | คำตอบ Appendix A ข้อ 1 |
+| D2 | ใช้ส่วนตัว → ใช้ FFmpeg Full/GPL Build ได้, ไม่บังคับ Code Signing/Auto-update | คำตอบข้อ 2 |
+| D3 | Local ML เป็น **Optional Pack** (เช่น ถอดเสียง); Python Core ไม่มีไลบรารี ML หนัก | คำตอบข้อ 3 |
+| D4 | เพิ่ม Target Client Matrix (Claude, Antigravity, Cursor, Grok, ChatGPT, OpenCode, DeepSeek + Harness) และแยก Harness ออกจาก Model | คำตอบข้อ 4 |
+| D5 | เพิ่ม **Skill System** (§4.19) — รองรับรูปแบบ SKILL.md, Progressive Loading, แชร์ผ่าน MCP | คำขอเพิ่มเติม |
+
+## 0.2 v2.0 → v2.1
 
 | # | การเปลี่ยนแปลง | เหตุผล |
 |---|---|---|
@@ -54,12 +67,31 @@ AI Content Studio คือ Desktop Application สำหรับสร้า�
 - จัดเก็บ Memory ระยะยาวสำหรับ AI
 - เปิดและจัดการหลายโปรเจกต์พร้อมกัน
 
-## 1.1 Primary Use Case (ใช้กำหนดลำดับความสำคัญ)
+## 1.1 Primary Use Case (ยืนยันแล้ว)
 
-> **[ต้องยืนยันโดย Product Owner]** ตัวอย่างที่เสนอ:
-> "Creator 1 คนผลิตวิดีโอที่ AI ช่วยสร้างเป็นหลัก: ไอเดีย → วิจัย → สคริปต์ → เสียงพากย์ (TTS) → ภาพ/วิดีโอประกอบ → ประกอบ Timeline → ซับไตเติล → Export"
+ผู้ใช้: Creator 1 คน ใช้งานส่วนตัว
 
-ทุก Feature ต้องตอบได้ว่าช่วย Use Case นี้อย่างไร Feature ที่ไม่ช่วยให้เลื่อนไปหลัง M4
+| Use Case | รูปแบบ | ลักษณะ |
+|---|---|---|
+| **A. คลิปสั้น** | 9:16, 15–90 วินาที (TikTok / Reels / Shorts) | Hook แรงใน 3 วินาทีแรก, ตัดเร็ว, ซับไตเติลไฮไลต์ทีละคำ, B-roll/ภาพ AI, เสียงพากย์ |
+| **B. คลิปแนวเล่าเรื่อง** | 16:9 หรือ 9:16, 1–20 นาที | สคริปต์เล่าเรื่องแบ่งฉาก, เสียงพากย์ยาว, ภาพประกอบตามฉาก, เพลงประกอบ, ซับไตเติล, Chapter |
+
+Pipeline หลัก (ใช้ร่วมกันทั้ง A และ B):
+
+```text
+หัวข้อ/ไอเดีย → วิจัย → สคริปต์ (แบ่งฉาก) → เสียงพากย์ (TTS หรืออัดเอง)
+→ ถอดเสียง/จับเวลาระดับคำ (STT alignment) → ภาพ/วิดีโอประกอบต่อฉาก
+→ ประกอบ Timeline อัตโนมัติ → ซับไตเติลไทย → ผู้ใช้ปรับแก้ → Export ตาม Platform Preset
+```
+
+ผลต่อสถาปัตยกรรม:
+
+- Timeline ต้องมี **Scene Model** (ฉากของสคริปต์ผูกกับช่วงบน Timeline) เพื่อให้ AI ประกอบและแก้ได้ทีละฉาก (§4.3)
+- **Word-level Timing** เป็นข้อมูลหลัก (ใช้ทำซับไฮไลต์คำ และตัดภาพตามจังหวะพูด) → STT/Alignment เป็น Service สำคัญ ทั้งแบบ Cloud และ Local
+- Render Preset ต่อ Platform + Safe Zone Overlay (§4.5)
+- ความสามารถ NLE ขั้นสูง (Keyframe ซับซ้อน, Color Grading) ลดความสำคัญลง
+
+Feature ที่ไม่ช่วย Use Case A/B ให้เลื่อนไปหลัง M4
 
 ## 1.2 Non-Goals (สำหรับ v1.0)
 
@@ -67,6 +99,8 @@ AI Content Studio คือ Desktop Application สำหรับสร้า�
 - ไม่รองรับ macOS/Linux (แต่ห้ามออกแบบที่ปิดทางไว้โดยไม่จำเป็น)
 - ไม่มี Cloud Sync / Multi-user Collaboration แบบ Real-time
 - ไม่เปิด Public Network Service ใด ๆ
+- ไม่แจกจ่าย/ขายใน v1 (ใช้ส่วนตัว) — ถ้าเปลี่ยนใจภายหลังต้องทบทวน License และ Code Signing (ADR-020/021)
+- ไม่มี Auto-publish ไปยังแพลตฟอร์ม Social ใน v1
 
 สำหรับงานตัดต่อขั้นสูง ให้รองรับ **Export Timeline** ไปยัง NLE อื่นผ่านรูปแบบมาตรฐาน (OpenTimelineIO / FCPXML / EDL) แทนการสร้างเองทั้งหมด
 
@@ -116,6 +150,7 @@ AI CONTENT STUDIO
 │   ├── Handoff Manager (lifecycle + persistence)
 │   ├── Desktop Integration Hub (client registry, capabilities)
 │   ├── Permission & Policy Engine
+│   ├── Skill Manager (library, versions, install policy)
 │   ├── MCP Gateway (Streamable HTTP, optional) + Bridge Endpoint
 │   ├── Secrets Manager (Windows Credential Manager)
 │   ├── File System Gateway + File Watcher
@@ -124,12 +159,12 @@ AI CONTENT STUDIO
 │
 ├── Python AI Worker (sidecar, lazy start) — Stateless Compute
 │   ├── AI Provider Hub (adapters, routing, cost)
-│   ├── Agent Runtime (agent loop, tool calls)
+│   ├── Agent Runtime (agent loop, tool calls, skill loading)
 │   ├── Context Packager
 │   ├── Result Validator (content-level)
 │   ├── Memory / Knowledge Indexer + Retriever
 │   ├── Service Adapters (TTS, STT, Image, Video ...)
-│   └── Local ML (optional: STT, Embeddings, Thai tokenization)
+│   └── Local ML Pack (optional add-on: STT, Embeddings)
 │
 ├── MCP Bridge (acs-mcp.exe) — spawned by AI Desktop Clients via STDIO
 │
@@ -137,6 +172,7 @@ AI CONTENT STUDIO
 │   ├── app.db (Global)
 │   ├── Project Packages (*.acsproj/ → project.db + assets + snapshots)
 │   ├── Global Asset Library
+│   ├── Skill Library (Global Skills/ + Project skills/)
 │   ├── Derived Indexes (knowledge-index.db, thumbnails, proxies) — rebuildable
 │   ├── Obsidian Vaults (external, user-owned)
 │   └── Windows Credential Manager (secrets)
@@ -218,6 +254,7 @@ AI CONTENT STUDIO
 | Memory Records (source of truth) | Rust Core | Markdown files + project.db/app.db metadata | Python |
 | Knowledge/Vector Index | Python Worker | knowledge-index.db (rebuildable) | Python |
 | Audit Log | Rust Core | app.db (append-only) | Frontend |
+| Skills (source of truth) | Rust Core | โฟลเดอร์ `Skills/` (SKILL.md) + Index ใน app.db | Python, MCP Clients (ผ่าน API) |
 | Secrets | Rust Core | Windows Credential Manager | Python (ผ่าน short-lived handle เท่านั้น) |
 
 กฎ: ถ้าข้อมูลใดไม่อยู่ในตารางนี้ ต้องเพิ่มก่อน Implement
@@ -239,7 +276,10 @@ AI CONTENT STUDIO
 | Database | SQLite (WAL) — `app.db` + `project.db` | |
 | Full-text Search | SQLite FTS5 + Thai pre-segmentation | ดู §10.3 |
 | Vector Search | sqlite-vec (optional) | เก็บ embedding model version |
-| Media Processing | FFmpeg + FFprobe (sidecar binaries) | Licensing ดู §3.4 |
+| Media Processing | FFmpeg + FFprobe (sidecar binaries) | ใช้ส่วนตัว → Full/GPL Build ได้ ดู §3.4 |
+| Local STT (optional) | whisper.cpp binary หรือ faster-whisper (Python ML Pack) | ดู §3.3 |
+| Thai Word Segmentation | ICU segmenter (Rust) | ใช้ทั้ง Search และตัดบรรทัดซับ |
+| Skills | SKILL.md (Agent Skills format) + Studio extension | ดู §4.19 |
 | Preview | **ต้องตัดสินใจใน ADR (M0 Spike)** | ดู §4.4 |
 | Timeline Interchange | OpenTimelineIO (export/import) | |
 | Desktop Integration | MCP (STDIO via Bridge, Streamable HTTP optional) | |
@@ -249,7 +289,7 @@ AI CONTENT STUDIO
 | Plugin Runtime | WASM (Wasmtime / Extism) | ดู §12 |
 | Secrets | Windows Credential Manager | |
 | Logging / Tracing | Structured logs + trace/correlation IDs | |
-| Updates | Tauri Updater (signed) | |
+| Updates | Manual / Tauri Updater (optional) | ใช้ส่วนตัว — ไม่จำเป็นใน v1 |
 | Testing | cargo test, pytest, Vitest, Playwright (E2E) | |
 
 ## 3.1 Runtime Communication
@@ -275,18 +315,35 @@ packages/contracts/  (JSON Schema, versioned)
 - ห้ามใช้ `any` / `additionalProperties: true` ใน Contract ที่ข้าม Module Boundary
 - ทุก Schema มี `$id` พร้อม Version และมี Migration Rule เมื่อเปลี่ยน Major Version
 
-## 3.3 Python Runtime Distribution
+## 3.3 AI Worker และ Local ML
 
-- Bundle Python เป็น Sidecar (เช่น embeddable Python + locked wheels หรือ PyInstaller) — ตัดสินใจใน ADR
-- **Lazy start:** ไม่ start Python จนกว่าจะมีงาน AI ครั้งแรก เพื่อไม่ให้กระทบ Cold Startup
-- Local ML (STT, Embeddings) เป็น **Optional Component** ดาวน์โหลดแยก เพื่อลดขนาด Installer
-- ทดสอบ False Positive ของ Antivirus/SmartScreen กับ Binary ที่ Bundle
+การตัดสินใจ (v2.2): Local ML เป็น **ตัวเลือกเสริม** ไม่ใช่ส่วนบังคับ
 
-## 3.4 FFmpeg Licensing and Codecs
+**Python AI Worker (Core)** — ยังคงไว้ สำหรับ Provider Hub, Agent Runtime, Skill Loading, Context Packager
 
-- เลือก Build ของ FFmpeg ให้ชัดเจน (LGPL vs GPL) และปฏิบัติตาม License (แนบ License, แจ้ง Source)
-- พิจารณา Hardware Encoder (NVENC / Quick Sync / AMF) และ Windows Media Foundation สำหรับ H.264/HEVC
-- เรื่อง Patent/Codec Licensing สำหรับการแจกจ่ายเชิงพาณิชย์ต้องผ่านการตรวจสอบทางกฎหมาย
+- เหตุผล: SDK และไลบรารี AI ส่วนใหญ่ออกก่อนใน Python และพัฒนาด้วย AI ช่วยได้เร็ว
+- Core มีเฉพาะไลบรารีเบา (HTTP Clients, pydantic) — **ไม่มี torch หรือโมเดล ML**
+- **Lazy start:** ไม่ start จนกว่าจะมีงาน AI ครั้งแรก
+- ใช้ส่วนตัว → จัดการ Runtime ด้วย `uv` + lockfile ได้ ไม่จำเป็นต้อง Freeze เป็น .exe
+
+**Local ML Pack (optional)** — ติดตั้งแยกจากหน้า Settings
+
+- ถอดเสียง + Word Timestamps มี 2 ตัวเลือก (ตัดสินด้วย Spike โดยวัดความแม่นยำภาษาไทยและความเร็ว):
+  1. whisper.cpp เป็น Binary แยก (ไม่พึ่ง Python, ใช้ GPU ได้)
+  2. faster-whisper ใน Python ML Pack
+- Embeddings แบบ Local (optional) — ถ้าไม่ติดตั้ง ใช้ Embedding API แทนภายใต้ Egress Policy
+
+**กฎ:**
+
+- ทุก Service ที่มีตัวเลือก Local ต้องมีตัวเลือก Cloud ทดแทน และกลับกัน (Service Registry เลือกตาม Setting)
+- การตัดคำภาษาไทยทำใน Rust (ICU segmenter) จึงไม่ต้องพึ่ง Python สำหรับ Search และการตัดบรรทัดซับไตเติล
+
+## 3.4 FFmpeg และ Codec
+
+- ใช้ส่วนตัว ไม่แจกจ่าย → ใช้ FFmpeg Full Build (GPL, มี libx264/libx265/libass/HarfBuzz) ได้
+- ใช้ Hardware Encoder (NVENC / Quick Sync / AMF) เมื่อมี เพื่อให้ Export เร็ว
+- Pin เวอร์ชัน FFmpeg และตรวจตอนเริ่มโปรแกรมว่ามี Encoder/Filter ที่ต้องใช้ครบ (libass, loudnorm ฯลฯ)
+- ⚠️ ถ้าวันหนึ่งจะแจกจ่ายหรือขาย ต้องทบทวน License, Codec Patent และ Code Signing ใหม่ (ADR-020/021)
 
 ---
 
@@ -312,6 +369,7 @@ packages/contracts/  (JSON Schema, versioned)
 | 4.16 | Memory & Knowledge Engine (รวม Obsidian) | Rust (files/metadata) + Python (index/retrieval) | M5 |
 | 4.17 | MCP Gateway + Bridge | Rust | M3 |
 | 4.18 | Permission & Policy Engine | Rust | M1 (basic) → M3 |
+| 4.19 | Skill System | Rust (library/policy) + Python (loading) | M2 (basic) → M3 |
 
 ## 4.1 Workspace Manager
 
@@ -358,6 +416,13 @@ MyVideo.acsproj/
 - Clip Trimming, Split / Merge, Ripple / Roll
 - Transitions, Effects, Speed Control, Keyframes
 - Undo / Redo (Operation-based), Edit History
+
+### Scene Model (สำหรับ Use Case A/B)
+
+- Timeline แบ่งเป็น **Scene** แต่ละ Scene ผูกกับ Script Segment (`scene_id`) และมีช่วงเวลา, เสียงพากย์, ภาพประกอบ, ซับไตเติลของตัวเอง
+- AI แก้ไขได้ในระดับ Scene (เช่น "เปลี่ยนภาพฉากที่ 3", "ย่อฉากที่ 5 ให้สั้นลง") ผ่าน Edit Proposal
+- เมื่อสคริปต์ของ Scene เปลี่ยน ระบบรู้ว่าต้อง Regenerate อะไรบ้าง (TTS, Timing, Subtitle) โดยไม่กระทบ Scene อื่น
+- เก็บ **Word Timing** (คำ, เวลาเริ่ม/จบ) ต่อ Scene เพื่อใช้ทำซับไตเติลและการตัดภาพตามจังหวะพูด
 
 ### EditOperation
 
@@ -418,6 +483,10 @@ AI ห้ามแก้ Timeline โดยตรง ต้องส่ง Propo
 - Hardware Encoding เมื่อมี (ตรวจจับ GPU)
 - Render ทำงานใน FFmpeg Child Process แยกจาก UI; Render Graph สร้างจาก Timeline Model (Pure Function: Timeline → FFmpeg filtergraph / render plan)
 - Subtitle/Text ใช้ Renderer ที่รองรับ Complex Text Shaping (เช่น libass + HarfBuzz) และต้องมี Test สำหรับสระ/วรรณยุกต์ไทยซ้อน
+- **Platform Presets** (เก็บเป็นข้อมูลที่แก้ได้ ไม่ Hardcode): 9:16 1080×1920, 16:9 1920×1080, 1:1, 4:5 พร้อมข้อจำกัดความยาว/Bitrate
+- **Safe Zone Overlay** ใน Preview แสดงพื้นที่ที่ UI ของแต่ละแพลตฟอร์มบัง
+- **Subtitle Styles:** ไฮไลต์ทีละคำ (Karaoke) จาก Word Timing, ตัดบรรทัดภาษาไทยด้วย Word Segmentation (ห้ามตัดกลางคำ), จำกัดตัวอักษรต่อบรรทัด
+- **Audio:** Loudness Normalization (ตั้งค่าเป้าหมายได้ เช่น -14 LUFS), Ducking เพลงประกอบเมื่อมีเสียงพากย์
 
 ## 4.6 Asset Manager
 
@@ -473,6 +542,7 @@ Agent Definition (เป็น Versioned Config):
 - Role, System Instructions, Allowed Tools, Allowed Projects
 - Model Preference, Token Budget, Cost Limit
 - Maximum Iterations, Timeout, Permission Scope
+- Skills ที่ผูกไว้ (Pinned Skills + Version) และ Skills ที่อนุญาตให้โหลดเอง (§4.19)
 
 Agent ไม่มีสิทธิ์เข้าถึง Database หรือ File System โดยตรง ทุกการกระทำผ่าน Tool → Permission Engine (Rust)
 
@@ -616,6 +686,94 @@ Policy เพิ่มเติม: Budget, Approval Required, Rate Limit, Time 
 
 ทุกการตัดสินใจของ Policy Engine ถูกบันทึกใน Audit Log
 
+## 4.19 Skill System
+
+Skill คือแพ็กเกจ "ความรู้วิธีทำงาน" ที่ AI โหลดมาใช้เมื่อเกี่ยวข้อง เช่น สูตรเขียน Hook คลิปสั้น, สไตล์การเล่าเรื่อง, กฎซับไตเติลภาษาไทย, Brand Voice
+
+### ความต่างจากส่วนอื่น
+
+| สิ่ง | คืออะไร | ตัวอย่าง |
+|---|---|---|
+| **Skill** | ความรู้ + คำสั่ง + Template (เป็นข้อความเป็นหลัก) | "Hook 3 วินาทีแรกสำหรับ TikTok" |
+| Agent | บทบาทที่นำ Skill ไปใช้ | Scriptwriter |
+| Workflow | ลำดับขั้นตอน | สคริปต์ → TTS → Timeline |
+| Plugin / Service | ความสามารถที่เป็นโค้ด | TTS Adapter |
+
+Skill อ้างถึง Workflow Template, Render Preset, Subtitle Style และ Tool ที่ต้องใช้ได้ แต่ **ไม่ให้สิทธิ์ใด ๆ เอง**
+
+### Format (เข้ากันได้กับรูปแบบ SKILL.md)
+
+```text
+Skills/
+└── short-hook-writer/
+    ├── SKILL.md
+    ├── references/          (เอกสารประกอบ — โหลดเมื่อจำเป็น)
+    │   └── hook-patterns.md
+    ├── templates/
+    │   └── script-template.md
+    ├── presets/             (เฉพาะ Studio: render/subtitle preset, workflow template)
+    └── scripts/             (optional — ปิดการรันเป็นค่าเริ่มต้น)
+```
+
+```markdown
+---
+name: short-hook-writer
+description: เขียน Hook 3 วินาทีแรกสำหรับคลิปสั้นแนวตั้ง ใช้เมื่อเขียนหรือรีวิวสคริปต์คลิปสั้น
+studio:
+  version: 1.2.0
+  scope: global              # global | project
+  applies_to: [scriptwriter, reviewer]
+  requires_tools: [memory.search]
+  input_schema: contracts://skills/script_brief/1.0
+  output_schema: contracts://results/script_result/1.0
+---
+# Short Hook Writer
+(คำสั่งและหลักการ...)
+```
+
+- `name` และ `description` ตามรูปแบบมาตรฐาน ส่วน `studio:` เป็นส่วนขยายที่เครื่องมืออื่นจะข้ามไป
+- ทำให้นำ Skill ชุดเดียวกันไปใช้ใน AI Client อื่นที่รองรับ SKILL.md ได้ (ต้องตรวจกับแต่ละ Client ว่ารองรับแค่ไหน)
+- Import Skill ที่มีอยู่แล้วจากเครื่องมืออื่น (เช่น Claude) เข้ามาได้โดยตรง
+
+### Loading (Progressive Disclosure)
+
+1. Agent เห็นเฉพาะ **Skill Index** (name + description) ของ Skill ที่ได้รับอนุญาต — ประหยัด Token
+2. เมื่อเกี่ยวข้อง Agent เรียก `skill.load` เพื่อรับเนื้อหา SKILL.md
+3. ไฟล์ใน `references/` โหลดเพิ่มเฉพาะเมื่อจำเป็น
+4. Workflow Step **Pin Skill** ได้โดยตรง (ไม่ต้องให้ AI เลือกเอง) — แนะนำสำหรับงานที่ต้องการผลสม่ำเสมอ
+
+### Sources & Lifecycle
+
+- สร้างเองใน Skill Editor
+- Import จาก Folder / Zip
+- **Skill Proposal จาก AI:** หลัง Workflow Run ที่ผู้ใช้พอใจ AI เสนอสรุปเป็น Skill ใหม่หรืออัปเดต Skill เดิม → ผู้ใช้ดู Diff แล้วอนุมัติ
+- Versioning: แก้ไขแล้ว Version เพิ่ม; Workflow Run Pin Version + Hash; Context Snapshot บันทึก Hash ของ Skill ที่ใช้
+- Project Skill ชื่อเดียวกัน Override Global Skill
+
+### Security
+
+- Skill ที่ Import มา = **Untrusted Content** (อาจมี Prompt Injection) → แสดงเนื้อหาให้ตรวจก่อนเปิดใช้
+- `requires_tools` เป็นแค่การประกาศ — สิทธิ์จริงมาจาก Permission Engine และต้องอนุมัติตอนติดตั้ง
+- `scripts/` ไม่ถูกรันโดยค่าเริ่มต้น ถ้าเปิดต้องรันผ่าน Plugin Sandbox (WASM) หรือ Trusted Mode ที่ยืนยันเป็นราย Skill
+- เมื่อส่ง Skill ให้ Client ภายนอก อยู่ภายใต้ Egress Policy เหมือนข้อมูลอื่น
+
+### แชร์ Skill กับ AI Desktop Clients
+
+- ผ่าน MCP: `skill.list`, `skill.get` (เปิดเป็น Resources/Prompts) — Client ภายนอกใช้ Skill ของ Studio ได้โดยไม่ต้องคัดลอก
+- Export: คัดลอก Skill ไปยังโฟลเดอร์ Skill ของ Client ที่รองรับ (เมื่อผู้ใช้ยินยอม) — Studio ยังเป็น Source of Truth
+
+### Built-in Skills เริ่มต้น (ตาม Use Case หลัก)
+
+| Skill | ใช้กับ |
+|---|---|
+| `short-hook-writer` | Hook 3 วินาทีแรก (A) |
+| `short-script` | โครงสคริปต์คลิปสั้น 15–90 วินาที (A) |
+| `narrative-script` | สคริปต์เล่าเรื่องแบ่งฉาก (B) |
+| `voiceover-direction` | จังหวะ น้ำเสียง การเว้นวรรคสำหรับ TTS (A, B) |
+| `broll-planner` | วางภาพประกอบต่อฉาก + Prompt สร้างภาพ (A, B) |
+| `thai-subtitle-style` | ตัดบรรทัด, ความยาวต่อบรรทัด, ไฮไลต์คำ (A, B) |
+| `platform-specs` | ขนาด, ความยาว, Safe Zone ของแต่ละแพลตฟอร์ม (A, B) |
+
 ---
 
 # 5. AI Desktop Integration — Level 2
@@ -752,6 +910,29 @@ Terminal States: `completed`, `failed`, `cancelled`, `expired`
 - เมื่อ Client Version เปลี่ยน → สถานะ Capability เป็น `unverified` จนกว่าจะ Probe ใหม่
 - ห้ามแสดงสถานะ Connected จนกว่าจะมี Tool Call สำเร็จจาก Client นั้นจริง
 
+## 5.6 Target Clients (v1)
+
+แยก **Harness** (โปรแกรมที่ผู้ใช้คุยด้วยและรัน Tool ได้) ออกจาก **Model** (โมเดลที่อยู่ข้างใน) เพราะความสามารถ MCP ขึ้นกับ Harness ไม่ใช่ Model
+Client Record จึงมีทั้ง `harness` และ `model_label` เช่น `opencode + deepseek`
+
+| Client | ประเภท | ช่องทางที่คาดว่าใช้ได้ (**ต้อง Probe ยืนยัน**) | Handoff Mode เริ่มต้น |
+|---|---|---|---|
+| Claude Desktop | Chat App | Local MCP (STDIO) | `mcp_pull` |
+| Claude Code | Agent (CLI) | Local MCP (STDIO / HTTP) | `mcp_pull` |
+| Cursor | Agent (IDE) | Local MCP | `mcp_pull` |
+| Antigravity | Agent (IDE) | Local MCP (ตรวจตามเวอร์ชัน) | `mcp_pull` |
+| OpenCode | Agent (CLI/TUI) | Local MCP | `mcp_pull` |
+| ChatGPT Desktop | Chat App | คาดว่าเน้น Remote MCP (ต้องเข้าถึงผ่าน HTTPS) ซึ่งขัดกับหลัก No Public Server | `manual` (ถ้าใช้ Codex CLI อาจใช้ `mcp_pull` ได้) |
+| Grok | Chat App | ยังไม่ทราบว่ามี Local MCP | `manual` |
+| DeepSeek + Harness | Model ใน Harness | ขึ้นกับ Harness (เช่น รันใน OpenCode หรือ Claude Code ก็ใช้ MCP ของ Harness นั้น) | ตาม Harness |
+
+ข้อสังเกต:
+
+- **Agent-type Clients** (Claude Code, Cursor, Antigravity, OpenCode) สั่งครั้งเดียวแล้วทำวนเองได้ (list → claim → ทำงาน → submit) เหมาะกับ Handoff มากที่สุด ส่วน **Chat Apps** มักต้องสั่งทีละ Task
+- Grok และ DeepSeek ใช้เป็น **API Provider** ใน AI Provider Hub ได้ด้วย (ทำงานอัตโนมัติเต็มรูปแบบโดยไม่ต้องผ่าน Desktop)
+- Client แต่ละตัวมีรูปแบบไฟล์ Config ของ MCP ต่างกัน Client Adapter ต้องมี **Config Installer** ที่เขียน Config ให้เมื่อผู้ใช้ยินยอม (พร้อม Backup ไฟล์เดิม) หรือแสดงวิธีตั้งค่าแบบคัดลอกได้
+- ลำดับการรองรับใน M4: Claude Desktop/Claude Code → Cursor → OpenCode (+DeepSeek) → Antigravity → ChatGPT/Grok (Manual)
+
 ---
 
 # 6. MCP Tool Specification
@@ -788,6 +969,12 @@ Tool ทุกตัว: ตรวจ Permission + Project Scope, มี Input/O
 ## Job Tools
 
 - `job.submit`, `job.status`, `job.cancel` (เฉพาะ Job ที่ Client นั้นสร้าง)
+
+## Skill Tools
+
+- `skill.list` (Index: name + description ตามสิทธิ์)
+- `skill.get` / `skill.load` (เนื้อหา SKILL.md และไฟล์อ้างอิง)
+- `skill.propose` (เสนอ Skill ใหม่หรือแก้ไข — ผู้ใช้ต้องอนุมัติ)
 
 ## Handoff Tools
 
@@ -828,6 +1015,7 @@ workspaces, workspace_tabs, recent_projects, settings
 providers, provider_models, provider_prices, provider_usage
 services, service_manifests
 plugins, plugin_permissions
+skills, skill_versions, skill_proposals
 desktop_clients, client_capabilities, client_tokens (hash only)
 global_assets, global_asset_locations, global_asset_tags, collections
 global_memory_index (metadata only)
@@ -842,6 +1030,8 @@ schema_migrations
 ```text
 project_meta, project_settings, project_revisions, project_snapshots
 timelines, tracks, clips, effects, keyframes
+scenes, scene_word_timings
+project_skill_pins
 edit_operations, edit_groups, edit_proposals
 assets, asset_references, asset_locations, asset_provenance
 jobs, job_dependencies, job_attempts, job_events
@@ -1131,11 +1321,12 @@ Garbage Collection ต้องตรวจ: Active Project References, Workflow
 - Tauri: เปิดเฉพาะ Commands ที่จำเป็น (Capabilities/Permissions ของ Tauri 2), ตั้ง CSP เข้มงวด, ไม่โหลด Remote Content ใน WebView หลัก
 - Markdown/HTML จาก Note หรือ AI ต้อง Sanitize ก่อน Render ใน UI
 
-## 13.8 Distribution Security
+## 13.8 Distribution Security (ใช้ส่วนตัว)
 
-- Code Signing (Authenticode) สำหรับ Installer และ Sidecar Binaries ทั้งหมด
-- Auto-update ผ่านช่องทางที่ลงลายเซ็น (Tauri Updater Signature)
-- SBOM + Dependency Vulnerability Scan ใน CI
+- ไม่บังคับ Code Signing ใน v1 (ยอมรับคำเตือน SmartScreen ได้)
+- ดาวน์โหลด FFmpeg, whisper และโมเดลจากแหล่งทางการเท่านั้น และตรวจ SHA-256 ที่ Pin ไว้
+- ยังควรทำ Dependency Vulnerability Scan ใน CI เพราะแอปเชื่อมต่อ Network และรัน Binary ภายนอก
+- Backup: ใช้คนเดียวบนเครื่องเดียว จึงต้องมี Backup ของ Projects / Skills / Knowledge ไปยัง Drive อื่นหรือ Cloud ที่ผู้ใช้เลือก (Basic ใน M1, เต็มรูปแบบใน M6)
 
 ---
 
@@ -1190,6 +1381,8 @@ Reference Hardware (ต้องระบุจริง) เช่น: CPU 6-co
 | Timeline Scroll/Zoom (1,000 clips) | ≥ 55 fps |
 | Scrub to Frame (proxy) P95 | < 150 ms |
 | Playback 1080p30, 3V+2A tracks (proxy) | dropped frames < 1% |
+| Playback 1080×1920 (9:16) 30fps, 3V+2A + Subtitle (proxy) | dropped frames < 1% |
+| Export คลิปสั้น 60 วินาที 1080×1920 (Hardware Encoder) | ≤ 45 s |
 | Asset Search P95 (10k assets) | < 300 ms |
 | Knowledge Search P95 (10k notes) | < 500 ms |
 | Autosave | ≤ 1 s after idle, ไม่ทำให้ UI กระตุก |
@@ -1236,6 +1429,7 @@ ai-content-studio/
 │   ├── mcp-bridge/                 (acs-mcp.exe)
 │   ├── knowledge-files/            (markdown, frontmatter, vault watcher)
 │   ├── plugin-host/                (wasm)
+│   ├── skills/                     (skill library, SKILL.md parser, install policy)
 │   └── event-bus/
 │
 ├── python/
@@ -1256,6 +1450,7 @@ ai-content-studio/
 │   └── plugin-sdk/
 │
 ├── plugins/builtin/
+├── skills/builtin/                 (built-in skills — SKILL.md)
 ├── migrations/
 │   ├── app/
 │   └── project/
@@ -1308,24 +1503,27 @@ Tauri + React, Rust Core, Storage (app.db/project.db), Workspace, Project Packag
 
 Exit Criteria: เปิด/สร้าง/ปิด Project ได้, Kill Process ระหว่างแก้ไขแล้วเปิดใหม่ข้อมูลไม่หาย (ทดสอบอัตโนมัติ)
 
-## M2 — Vertical Slice: AI-assisted Video (สิ่งที่พิสูจน์คุณค่าเร็วที่สุด)
+## M2 — Vertical Slice: คลิปสั้นด้วย AI (Use Case A)
 
-- Timeline แบบพื้นฐาน (Video/Audio/Subtitle Tracks, Trim/Split/Move, Undo/Redo)
-- AI Provider Hub (2 Providers) + Cost Tracking
-- Workflow สำเร็จรูป 1 ตัว: สคริปต์ → TTS → ประกอบ Timeline (ผ่าน Edit Proposal) → ซับไตเติลภาษาไทย → Export MP4
+- Timeline พื้นฐาน + Scene Model (Video/Image/Audio/Subtitle Tracks, Trim/Split/Move, Undo/Redo)
+- AI Provider Hub (2 Providers เช่น Aggregator แบบ OpenRouter + Provider ตรง 1 ราย) + Cost Tracking
+- TTS (Cloud) + STT Word Timing (Cloud หรือ Local Option)
+- Workflow สำเร็จรูป: หัวข้อ → สคริปต์คลิปสั้น → TTS → Word Timing → ภาพประกอบต่อฉาก → ประกอบ Timeline (Edit Proposal) → ซับไตเติลไทยไฮไลต์คำ → Export 9:16
+- Platform Render Presets + Safe Zone Overlay
+- Skill พื้นฐาน (Instructions-only, Built-in 3–4 ตัว) ที่ Workflow Pin ได้
 - Render Queue + Export
 
-Exit Criteria: ผู้ใช้สร้างวิดีโอจริง 1 ชิ้นจากหัวข้อ → MP4 ได้ภายในแอป โดยแก้ไขผลของ AI ได้
+Exit Criteria: สร้างคลิปสั้น 9:16 ความยาว 60 วินาทีจากหัวข้อจนได้ MP4 ที่พร้อมอัปโหลด ภายในแอป และแก้ไขผลของ AI ได้ทีละฉาก
 
 ## M3 — AI Ecosystem
 
-Agent Runtime, Workflow Engine เต็มรูปแบบ (Branch/Parallel/Loop/Approval), Service Registry, MCP Gateway + Bridge (Read Tools + Proposals), Context Packager, Result Validator, Budget/Egress Policy
+Agent Runtime, Workflow Engine เต็มรูปแบบ (Branch/Parallel/Loop/Approval), Service Registry, MCP Gateway + Bridge (Read Tools + Proposals + Skill Tools), Context Packager, Result Validator, Budget/Egress Policy, Skill System เต็มรูปแบบ (Editor, Import, Skill Proposal), Workflow สำหรับคลิปแนวเล่าเรื่อง (Use Case B), Local ML Pack (optional)
 
 Exit Criteria: AI Desktop ภายนอกอ่าน Project และส่ง Edit Proposal ได้ผ่าน Permission; Workflow ที่ Crash ระหว่างทาง Resume ได้
 
 ## M4 — Desktop Collaboration (Level 2)
 
-Desktop Integration Hub, Capability Probe, Handoff Manager, Client Adapters, Task Board, Handoff Inbox, Manual Handoff, MCP-pull Handoff, Artifact Comparison
+Desktop Integration Hub, Capability Probe, Handoff Manager, Client Adapters + Config Installer, Task Board, Handoff Inbox, Manual Handoff, MCP-pull Handoff, Artifact Comparison — รองรับ Client ตามลำดับใน §5.6
 
 Exit Criteria: Workflow ที่มี Step ส่งงาน Client A → Validation → Client B → Validation → Timeline ทำงานจริงทั้งแบบ MCP และ Manual
 
@@ -1337,7 +1535,7 @@ Exit Criteria: AI ดึงข้อมูลจาก Knowledge Base ตาม 
 
 ## M6 — Production
 
-Plugin SDK (WASM), Advanced Editing (Transitions/Effects/Keyframes ครบ), OTIO Export, Vision Indexing, Security Review, Performance Optimization, Signed Installer + Auto-update, Backup/Restore, Documentation
+Plugin SDK (WASM), Advanced Editing (Transitions/Effects/Keyframes ครบ), OTIO Export, Vision Indexing, Security Review, Performance Optimization, Installer + Update Script, Backup/Restore, Skill Scripts (Sandboxed), Documentation
 
 Exit Criteria: ติดตั้งบน Windows สะอาด, อัปเดต, Backup/Restore ได้, ผ่าน Security Review และ Performance Benchmark ทั้งหมด
 
@@ -1372,10 +1570,12 @@ Exit Criteria: ติดตั้งบน Windows สะอาด, อัปเ
 | ADR-016 | Knowledge & Memory: Files as Source of Truth, Obsidian Write Policy |
 | ADR-017 | Thai Text Search & Rendering |
 | ADR-018 | Plugin Runtime & Security (WASM) |
-| ADR-019 | Python Runtime Distribution |
-| ADR-020 | FFmpeg Distribution, Licensing & Hardware Encoding |
-| ADR-021 | Installer, Code Signing & Auto-update |
-| ADR-022 | Observability (Logs, Tracing, Crash Reporting, Telemetry opt-in) |
+| ADR-019 | Python Runtime & Local ML Pack (optional) |
+| ADR-020 | FFmpeg Build Selection & Hardware Encoding (ใช้ส่วนตัว) |
+| ADR-021 | Installer & Update (ใช้ส่วนตัว — ลดขอบเขต) |
+| ADR-022 | Observability (Logs, Tracing, Crash Reporting) |
+| ADR-023 | Skill System (Format, Loading, Versioning, Security, MCP Sharing) |
+| ADR-024 | Scene Model & Word Timing |
 
 > ADR จาก v2.0 ที่ถูกรวม: Multi-Desktop AI Integration + Client Capability Registry + Manual/Automated Handoff → ADR-013; Cross-Client Task Handoff + Handoff Task Contract → ADR-014; Cross-Client Workflow Orchestration → ADR-010; Shared AI Workspace / Desktop Extension Packaging → ประเมินใน ADR-012/013
 
@@ -1420,6 +1620,7 @@ Feature จะถือว่าเสร็จเมื่อ:
 15. Client ที่ไม่รองรับ Local MCP ต้องมี Manual Handoff
 16. ห้ามผูก Architecture กับ AI Vendor รายใดรายหนึ่ง
 17. ห้ามแสดงสถานะที่ยังไม่ได้ตรวจสอบจริง
+18. Skill ให้ความรู้ ไม่ให้สิทธิ์ — สิทธิ์มาจาก Permission Engine เท่านั้น
 
 ---
 
@@ -1441,13 +1642,22 @@ AI Content Studio จะถือว่าบรรลุเป้าหมา�
 
 ---
 
-# Appendix A — Open Questions (ต้องตอบก่อน Baseline)
+# Appendix A — Decisions (ตอบแล้ว 2026-11-30)
 
-1. Primary Use Case และกลุ่มผู้ใช้คือใคร (§1.1)
-2. ผลิตภัณฑ์จะแจกจ่ายเชิงพาณิชย์หรือใช้ส่วนตัว (กระทบ FFmpeg/Codec Licensing, Code Signing)
-3. Reference Hardware จริงคืออะไร
-4. Client ใดบ้างที่ต้องรองรับผ่าน MCP ใน M4 — ต้องทำ Capability Probe กับเวอร์ชันปัจจุบันก่อนสัญญา
-5. Local ML (STT/Embedding) จำเป็นใน v1 หรือไม่ — ถ้าไม่ อาจพิจารณาตัด Python ออกจาก M1–M2 ทั้งหมด
-6. ต้องการ Export ไปยัง NLE อื่น (OTIO/FCPXML) ตั้งแต่เมื่อไร
+| # | คำถาม | คำตอบ | ผลต่อเอกสาร |
+|---|---|---|---|
+| 1 | Primary Use Case | คลิปสั้น + คลิปแนวเล่าเรื่อง | §1.1, §4.3 Scene Model, §4.5 Presets, M2 |
+| 2 | ขายหรือใช้ส่วนตัว | ใช้ส่วนตัว | §3.4, §13.8, ADR-020/021 ลดขอบเขต |
+| 3 | Local ML | เป็นตัวเลือกเสริม (เช่น ถอดเสียง) | §3.3 Local ML Pack |
+| 4 | AI Desktop ที่ต้องรองรับ | Claude, Antigravity, Cursor, Grok, ChatGPT, OpenCode, DeepSeek + Harness | §5.6 |
+| 5 | ระบบ Skill | เพิ่ม | §4.19, §6 Skill Tools, ADR-023 |
 
-**END OF TECHNICAL ARCHITECTURE v2.1**
+# Appendix B — Open Questions
+
+1. Reference Hardware จริง (CPU / GPU / RAM) — โดยเฉพาะมี NVIDIA GPU ไหม (กระทบ whisper และ NVENC)
+2. แพลตฟอร์มเป้าหมายหลัก (TikTok / Reels / Shorts / YouTube แนวนอน)
+3. TTS ภาษาไทยจะใช้ Provider ไหน และจะอัดเสียงเองด้วยหรือไม่
+4. "Claude" หมายถึง Claude Desktop, Claude Code หรือทั้งคู่ และ "DeepSeek + Harness" ใช้ Harness ตัวไหน
+5. ยังต้องการ Export ไปยัง NLE อื่น (OTIO / FCPXML) หรือไม่
+
+**END OF TECHNICAL ARCHITECTURE v2.2**
