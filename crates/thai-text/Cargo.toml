@@ -1,0 +1,13 @@
+[package]
+name = "thai-text"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+icu_segmenter = "2"
+unicode-segmentation = "1"
+
+[dev-dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json.workspace = true
