@@ -50,13 +50,15 @@ pub fn locate_ffmpeg() -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(exe)).find(|p| p.is_file())
 }
 
-/// Names from `ffmpeg -encoders` / `-filters`: the token after the flags column, below the `------` line
-/// (encoders) or any line whose first token is a flag field (filters).
+/// Names from `ffmpeg -encoders` / `-filters`: the token after the flags column. Listings that have a
+/// `------` separator (encoders; filters since FFmpeg 9) are read below it. The flag field is 2+ chars of
+/// `.` / letters (FFmpeg 9 shortened filter flags from `T..` to `TS`).
 fn parse_listing(text: &str, after_dashes: bool) -> BTreeSet<String> {
-    let mut started = !after_dashes;
+    let has_dashes = text.lines().any(|l| l.trim_start().starts_with("------"));
+    let mut started = !(after_dashes || has_dashes);
     let mut out = BTreeSet::new();
     for line in text.lines() {
-        if after_dashes && line.trim_start().starts_with("------") {
+        if (after_dashes || has_dashes) && line.trim_start().starts_with("------") {
             started = true;
             continue;
         }
@@ -65,7 +67,7 @@ fn parse_listing(text: &str, after_dashes: bool) -> BTreeSet<String> {
         }
         let mut parts = line.split_whitespace();
         let (Some(flags), Some(name)) = (parts.next(), parts.next()) else { continue };
-        let is_flag_field = flags.chars().all(|c| c == '.' || c.is_ascii_uppercase()) && flags.len() >= 3;
+        let is_flag_field = flags.chars().all(|c| c == '.' || c.is_ascii_uppercase()) && flags.len() >= 2;
         if is_flag_field && !name.ends_with(':') && name != "=" {
             out.insert(name.to_string());
         }

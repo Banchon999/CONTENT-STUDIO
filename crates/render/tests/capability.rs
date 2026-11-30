@@ -46,3 +46,13 @@ fn real_probe_reports_version_and_only_verified_hardware() {
         assert!(caps.hw.is_empty(), "listed is not usable: {:?}", caps.hw);
     }
 }
+
+#[test]
+fn parses_ffmpeg9_filter_listing_with_two_char_flags() {
+    // Real output of FFmpeg 9.1 on Windows (CI): the flag column shrank to two characters.
+    let f = parse_filters(include_str!("fixtures/filters_ffmpeg9_windows.txt"));
+    for name in ["aap", "abench", "ass", "loudnorm", "overlay", "subtitles"] {
+        assert!(f.contains(name), "{name} missing from {f:?}");
+    }
+    assert!(!f.contains("=") && !f.contains("Filters:") && !f.contains("Timeline"), "{f:?}");
+}
