@@ -41,7 +41,7 @@ jobs:
           npm i -g pnpm@10
           pnpm install --frozen-lockfile
           pnpm -C apps/desktop build
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
 
   python:
     strategy:
