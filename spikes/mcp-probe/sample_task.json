@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.1",
+  "task_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1V2",
+  "parent_task_id": null,
+  "project_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1V3",
+  "workflow_run_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1V4",
+  "workflow_step_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1V5",
+  "attempt": 1,
+  "from": { "type": "studio", "id": "studio" },
+  "to": { "type": "client", "id": "claude_code" },
+  "task_type": "script_writing",
+  "objective": "เขียนสคริปต์คลิปสั้น 60 วินาที",
+  "instructions": ["ใช้ Hook 3 วินาทีแรก"],
+  "context_snapshot_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1V6",
+  "base_revision": 1042,
+  "input_artifacts": [
+    { "artifact_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1V7", "kind": "markdown", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" }
+  ],
+  "expected_output": { "format": "json", "schema_ref": "contracts://results/script_result/1.0" },
+  "permission_scope": ["project:01JDQ8Z3K4M5N6P7Q8R9S0T1V3:read"],
+  "constraints": { "project_access": "read_only", "max_iterations": 1 },
+  "budget": { "max_cost_usd": null, "max_tokens": null },
+  "priority": 5,
+  "status": "ready_for_handoff",
+  "approval_policy": "before_dispatch",
+  "idempotency_key": "script-01JDQ8Z3K4M5N6P7Q8R9S0T1V5-1",
+  "created_at": "2026-11-30T10:00:00Z",
+  "expires_at": null,
+  "trace_id": "trace-0001"
+}

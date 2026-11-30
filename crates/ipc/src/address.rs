@@ -14,6 +14,13 @@ impl Address {
         Address { id: format!("{prefix}-{}", hex::encode(b)) }
     }
 
+    /// A stable, per-user address (e.g. the MCP gateway that bridges find without configuration).
+    pub fn well_known(service: &str) -> Address {
+        let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "user".into());
+        let user: String = user.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+        Address { id: format!("{service}-{user}") }
+    }
+
     pub fn from_client_path(path: &str) -> Address {
         #[cfg(windows)]
         let id = path.trim_start_matches(r"\\.\pipe\").to_string();

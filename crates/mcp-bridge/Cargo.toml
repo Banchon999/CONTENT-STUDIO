@@ -1,0 +1,20 @@
+[package]
+name = "mcp-bridge"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[[bin]]
+name = "acs-mcp"
+path = "src/main.rs"
+
+[dependencies]
+ipc = { path = "../ipc" }
+tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util", "time"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+mcp-gateway = { path = "../mcp-gateway" }
+storage = { path = "../storage" }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time"] }

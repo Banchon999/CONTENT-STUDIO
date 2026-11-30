@@ -166,3 +166,26 @@ export interface TaskBudget {
   max_cost_usd: number | null;
   max_tokens: number | null;
 }
+/**
+ * This interface was referenced by `ContractsBundle`'s JSON-Schema
+ * via the `definition` "ScriptResult".
+ */
+export interface ScriptResult {
+  schema_version: "1.0";
+  title: string;
+  hook: string;
+  /**
+   * @minItems 1
+   */
+  scenes: [ScriptScene, ...ScriptScene[]];
+}
+/**
+ * This interface was referenced by `ContractsBundle`'s JSON-Schema
+ * via the `definition` "ScriptScene".
+ */
+export interface ScriptScene {
+  index: number;
+  narration: string;
+  visual: string;
+  duration_sec?: number;
+}

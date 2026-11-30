@@ -5,7 +5,7 @@ mod auth;
 mod frame;
 
 pub use address::Address;
-pub use auth::{client_hello, Hello, HandshakeError, ServerConfig, Token};
+pub use auth::{authenticate_with, client_hello, Hello, HandshakeError, ServerConfig, Token};
 pub use frame::{read_frame, write_frame, FrameError, MAX_FRAME_BYTES};
 
 use interprocess::local_socket::tokio::{prelude::*, Listener, Stream};

@@ -70,6 +70,16 @@ class Party(BaseModel):
     id: str = Field(..., min_length=1)
 
 
+class ScriptScene(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    index: int = Field(..., ge=1)
+    narration: str = Field(..., min_length=1)
+    visual: str
+    duration_sec: float | None = Field(None, gt=0.0)
+
+
 class MaxCostUsd(RootModel[float]):
     root: float = Field(..., ge=0.0)
 
@@ -186,6 +196,16 @@ class RemoveClipOp(BaseModel):
     )
     op: Literal['remove_clip']
     clip_id: Ulid
+
+
+class ScriptResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schema_version: Literal['1.0']
+    title: str = Field(..., min_length=1)
+    hook: str = Field(..., min_length=1)
+    scenes: list[ScriptScene] = Field(..., min_length=1)
 
 
 class SplitClipOp(BaseModel):

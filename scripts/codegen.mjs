@@ -49,15 +49,18 @@ export function bundle(dir = schemaDir) {
     }
     return out;
   };
+  const ids = {};
   for (const [f, doc] of docs) {
     for (const [name, sub] of Object.entries(doc.$defs ?? {})) add(name, rewrite(sub, f), f);
     add(doc.title, rewrite(doc, f), f);
+    if (doc.$id) ids[doc.$id] = doc.title;
   }
   const sorted = Object.fromEntries(Object.keys(defs).sort().map((k) => [k, defs[k]]));
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     $id: "contracts://bundle",
     title: "ContractsBundle",
+    "x-schema-ids": Object.fromEntries(Object.keys(ids).sort().map((k) => [k, ids[k]])),
     $defs: sorted,
   };
 }

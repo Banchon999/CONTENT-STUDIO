@@ -21,7 +21,7 @@ impl Token {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-    fn matches(&self, other: &str) -> bool {
+    pub fn matches(&self, other: &str) -> bool {
         let (a, b) = (self.0.as_bytes(), other.as_bytes());
         a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
     }
@@ -73,7 +73,24 @@ const UNAUTHORIZED: i64 = -32001;
 impl ServerConfig {
     /// First frame must be `hello` with the right token and contract version, within `hello_timeout`.
     pub async fn authenticate(&self, conn: &mut Connection) -> Result<Hello, HandshakeError> {
-        let frame = tokio::time::timeout(self.hello_timeout, conn.recv())
+        let token = self.token.clone();
+        authenticate_with(conn, &self.contract_version, self.hello_timeout, move |t, peer| {
+            token.matches(t).then(|| peer.to_string())
+        })
+        .await
+    }
+}
+
+/// Handshake with a custom token check. `verify(token, claimed_peer_id)` returns the trusted peer id
+/// (e.g. the registered client id for that token) or `None` to reject.
+pub async fn authenticate_with(
+    conn: &mut Connection,
+    contract_version: &str,
+    hello_timeout: Duration,
+    verify: impl FnOnce(&str, &str) -> Option<String>,
+) -> Result<Hello, HandshakeError> {
+    {
+        let frame = tokio::time::timeout(hello_timeout, conn.recv())
             .await
             .map_err(|_| HandshakeError::Timeout)?
             .map_err(|e| HandshakeError::Protocol(e.to_string()))?
@@ -85,20 +102,20 @@ impl ServerConfig {
         }
         let p: HelloParams = serde_json::from_value(frame.get("params").cloned().unwrap_or(Value::Null))
             .map_err(|e| HandshakeError::Protocol(e.to_string()))?;
-        if !self.token.matches(&p.token) {
+        let Some(peer_id) = verify(&p.token, &p.peer_id) else {
             let _ = conn.send(&reply_err(&id, UNAUTHORIZED, "unauthorized", None)).await;
             return Err(HandshakeError::BadToken);
-        }
-        if p.contract_version != self.contract_version {
-            let msg = format!("contract version mismatch: server {}, client {}", self.contract_version, p.contract_version);
+        };
+        if p.contract_version != contract_version {
+            let msg = format!("contract version mismatch: server {contract_version}, client {}", p.contract_version);
             let _ = conn.send(&reply_err(&id, UNAUTHORIZED, &msg, None)).await;
             return Err(HandshakeError::VersionMismatch {
-                server: self.contract_version.clone(),
+                server: contract_version.to_string(),
                 client: p.contract_version,
             });
         }
         conn.send(&reply_ok(&id, json!({"ok": true}))).await.map_err(|e| HandshakeError::Protocol(e.to_string()))?;
-        Ok(Hello { peer_id: p.peer_id, contract_version: p.contract_version })
+        Ok(Hello { peer_id, contract_version: p.contract_version })
     }
 }
 
