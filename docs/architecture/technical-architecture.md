@@ -13,6 +13,19 @@
 
 # 0. Change Log
 
+## M0 findings (2026-11-30) — details in `spikes/results/` and `docs/adr/`
+
+| Area | Finding | Effect on this spec |
+|---|---|---|
+| Thai subtitles | libass 0.17.1 drops stacked marks with Sarabun / Noto Sans Thai (Loma OK) | §4.5: subtitle fonts must pass `check_thai_marks` per machine; ADR-017 |
+| Thai search | FTS5 trigram recall 1.0 vs default tokenizer 0.379 | §10.3: trigram primary, segmented column secondary |
+| Preview | WebCodecs decode keeps up (0 % dropped decode-only); frames over Tauri IPC too slow (6.7 fps @540×960 on WebKitGTK) | §4.4: Option A lead; confirm on G/C |
+| MCP | Tool names must match `^[a-zA-Z0-9_-]{1,64}$` → `handoff_claim_task` etc. (dotted names kept for the gateway) | §6 names are the gateway methods |
+| MCP | Clients need the result schema itself → `handoff_get_task` returns `expected_output_schema` | §5.3 |
+| Pack | Lineage by sync id per pack; outcomes Imported / Replaced / Diverged / UpToDate | §3.5 |
+| HW encode | Encoders listed by FFmpeg are not necessarily usable → verify by a test encode | §3.5 |
+| TTS | Edge TTS cannot be tested behind proxies without WebSocket support; TLS errors are "unavailable", not transient | §4.15.1 |
+
 ## 0.0 v2.4 → v2.5
 
 | # | การเปลี่ยนแปลง | เหตุผล |
