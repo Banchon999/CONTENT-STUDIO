@@ -1,8 +1,8 @@
 # AI Content Studio
-## Technical Architecture v2.3
+## Technical Architecture v2.4
 
 **Document Type:** Software Architecture Specification
-**Version:** 2.3 (revised from v2.2)
+**Version:** 2.4 (revised from v2.3)
 **Target Platform:** Windows 10/11 x64 Desktop
 **Usage:** Personal (ผู้ใช้คนเดียว, ไม่แจกจ่าย/ไม่ขาย)
 **Architecture:** Local-first, Modular, AI-native
@@ -13,7 +13,16 @@
 
 # 0. Change Log
 
-## 0.1 v2.2 → v2.3
+## 0.1 v2.3 → v2.4
+
+| # | การเปลี่ยนแปลง | เหตุผล |
+|---|---|---|
+| F1 | เครื่อง C เป็น Intel → ใช้ Quick Sync เป็น Encoder หลัก | คำตอบข้อ 1 |
+| F2 | เปลี่ยนการย้ายงานข้ามเครื่องจาก "โฟลเดอร์ Sync" เป็น **Project Pack / Unpack** (ไฟล์เดียว) พร้อมตรวจงานที่แก้คนละทาง | ผู้ใช้อัปโหลด Google Drive ด้วยมือ |
+| F3 | เพิ่มรายชื่อ TTS แบบเสียเงินสำหรับสำรอง ทั้งเจ้าต่างประเทศและเจ้าไทย | คำตอบข้อ 3 |
+| F4 | เพิ่ม **Timeline Interchange** (§4.5.1) และเลื่อนมาไว้ M3 | ต้องการ Export ไปโปรแกรมตัดต่ออื่น |
+
+## 0.2 v2.2 → v2.3
 
 | # | การเปลี่ยนแปลง | เหตุผล |
 |---|---|---|
@@ -23,7 +32,7 @@
 | E4 | เพิ่ม **TTS & Voice** (§4.15.1): Edge TTS เป็นหลัก, หลาย Provider, Fallback, Cache, Thai Text Normalization, Pronunciation Dictionary | เลือก Edge TTS เพราะฟรี |
 | E5 | ตัดสินใจ Client: **Claude Code เป็นหลัก** + Claude Desktop, **DeepSeek รันใน OpenCode** | เลือกตัวที่เข้ากันที่สุด |
 
-## 0.2 v2.1 → v2.2
+## 0.3 v2.1 → v2.2
 
 | # | การเปลี่ยนแปลง | เหตุผล |
 |---|---|---|
@@ -33,7 +42,7 @@
 | D4 | เพิ่ม Target Client Matrix (Claude, Antigravity, Cursor, Grok, ChatGPT, OpenCode, DeepSeek + Harness) และแยก Harness ออกจาก Model | คำตอบข้อ 4 |
 | D5 | เพิ่ม **Skill System** (§4.19) — รองรับรูปแบบ SKILL.md, Progressive Loading, แชร์ผ่าน MCP | คำขอเพิ่มเติม |
 
-## 0.3 v2.0 → v2.1
+## 0.4 v2.0 → v2.1
 
 | # | การเปลี่ยนแปลง | เหตุผล |
 |---|---|---|
@@ -360,35 +369,48 @@ packages/contracts/  (JSON Schema, versioned)
 
 ## 3.5 Hardware Profiles และการใช้ 2 เครื่อง
 
-ผู้ใช้มี 2 เครื่อง: **เครื่อง G** (มี NVIDIA GPU) และ **เครื่อง C** (ไม่มี NVIDIA)
+ผู้ใช้มี 2 เครื่อง: **เครื่อง G** (มี NVIDIA GPU) และ **เครื่อง C** (Intel, ไม่มี NVIDIA)
 
 ### Hardware Detection
 
 ตอนเริ่มโปรแกรม ระบบตรวจ GPU และ Encoder ที่ใช้ได้จริง (ทดลอง Encode สั้น ๆ ไม่ใช่ดูแค่ชื่อการ์ด) แล้วบันทึกเป็น **Machine Profile** ใน `app.db` ของเครื่องนั้น
 
-| งาน | เครื่อง G (NVIDIA) | เครื่อง C (ไม่มี NVIDIA) |
+| งาน | เครื่อง G (NVIDIA) | เครื่อง C (Intel) |
 |---|---|---|
-| Export H.264/HEVC | NVENC | Quick Sync (Intel) / AMF (AMD) ถ้ามี ไม่งั้นใช้ libx264 บน CPU (preset เร็ว) |
-| สร้าง Proxy | NVENC/NVDEC | QSV/AMF หรือ CPU และใช้ Proxy ความละเอียดต่ำลง |
-| ถอดเสียง (whisper) | GPU, ใช้โมเดลใหญ่ได้ | CPU + โมเดลเล็ก/Quantized หรือใช้ Cloud STT |
+| Export H.264/HEVC | NVENC | **Quick Sync (QSV)** — ถ้าใช้ไม่ได้จึงใช้ libx264 บน CPU (preset เร็ว) |
+| สร้าง Proxy | NVENC/NVDEC | QSV และใช้ Proxy ความละเอียดต่ำลง |
+| ถอดเสียง (whisper) | GPU, ใช้โมเดลใหญ่ได้ | CPU + โมเดลเล็ก/Quantized, ทดลอง Backend ที่ใช้ Intel iGPU ได้ (เช่น OpenVINO/Vulkan — ต้องทดสอบ) หรือใช้ Cloud STT |
 | Preview | ปกติ | ใช้ Proxy เสมอ |
 
 - Render Preset **ไม่ผูกกับ Encoder** — Preset ระบุเป้าหมาย (Resolution, Bitrate, Codec) แล้วระบบเลือก Encoder ตาม Machine Profile
 - Setting ที่ผูกกับเครื่อง (Encoder, Path ของ FFmpeg/whisper, จำนวน Worker) เก็บใน `app.db` ของแต่ละเครื่อง ไม่อยู่ใน Project
 
-### การย้ายงานระหว่าง 2 เครื่อง
+### การย้ายงานระหว่าง 2 เครื่อง (อัปโหลด Google Drive ด้วยมือ)
 
-แนวทางที่แนะนำ: เก็บ Projects / Skills / Knowledge / Global Library ไว้ใน **โฟลเดอร์ Sync** (เช่น OneDrive, Google Drive, Syncthing) เนื่องจากข้อมูลหลักทั้งหมดเป็นไฟล์อยู่แล้ว จึง Sync ได้ตรงไปตรงมา
+ผู้ใช้ย้ายงานโดยอัปโหลดและดาวน์โหลดไฟล์ผ่าน Google Drive เอง ระบบจึงต้องทำให้งานกลายเป็น **ไฟล์เดียว** ที่ย้ายได้ง่ายและปลอดภัย
 
-กฎเพื่อความปลอดภัยของข้อมูล:
+**Project Pack / Unpack**
 
-- **Project Lock:** เปิด Project แล้วสร้าง `project.lock` (Machine ID, เวลา, Heartbeat) ถ้าอีกเครื่องเปิด Project เดียวกันจะได้แบบ Read-only จนกว่า Lock จะถูกปล่อยหรือหมดอายุ
-- **ปิด Project ให้สะอาด:** ตอนปิดทำ WAL Checkpoint และสลับ Journal Mode ให้เหลือ `project.db` ไฟล์เดียว เพื่อไม่ให้บริการ Sync ส่งไฟล์ `-wal`/`-shm` ที่ยังไม่สมบูรณ์
-- ห้ามเปิด Project เดียวกันพร้อมกัน 2 เครื่อง ถ้าพบไฟล์ Conflict ของบริการ Sync (เช่น "conflicted copy") ต้องแจ้งเตือนผู้ใช้
-- **Cache ไม่ Sync:** Proxy, Thumbnail, Waveform เก็บที่ `%LOCALAPPDATA%/AIContentStudio/cache/<project_id>/` แต่ละเครื่องสร้างของตัวเอง
-- **Asset Path:** เก็บแบบ Relative ต่อ Project / Library Root ส่วน Linked External ที่อยู่นอกโฟลเดอร์ Sync จะเป็น Offline บนอีกเครื่อง → Relink ด้วย Hash หรือใช้คำสั่ง "Collect Files" ก่อนย้ายเครื่อง
-- **Secrets ไม่ Sync:** API Key อยู่ใน Windows Credential Manager ของแต่ละเครื่อง ต้องใส่ทั้ง 2 เครื่อง
-- `app.db` และ Knowledge Index สร้างแยกต่อเครื่อง (สร้างใหม่ได้จากไฟล์)
+- คำสั่ง **Pack Project**: ปิด Project ให้สะอาด (WAL Checkpoint) แล้วรวมเป็นไฟล์เดียว เช่น `MyVideo_rev1042_G_2026-11-30.acspack` (zip) ประกอบด้วย `project.db`, `assets/`, `knowledge/`, `snapshots/` (เลือกได้) และ `manifest.json`
+- **ไม่รวม:** Cache (Proxy / Thumbnail / Waveform), Secrets, Setting ของเครื่อง
+- ตัวเลือก **Collect External Assets:** คัดลอกไฟล์ Linked External เข้าไปใน Pack ด้วย (ถ้าไม่คัดลอก อีกเครื่องจะเห็นเป็น Offline)
+- ตัวเลือก **ไม่รวม Asset จาก Global Library:** ใส่แค่ Hash ใน Manifest แล้ว Relink ที่เครื่องปลายทาง เพื่อให้ไฟล์เล็กลง
+- `manifest.json` เก็บ: project_id, revision, revision ที่ Import มาครั้งก่อน, Machine ID, App Version, Schema Version, รายการไฟล์ + SHA-256
+- ตอน **Unpack** ตรวจ Hash ทุกไฟล์ ถ้าไฟล์เสียหรือดาวน์โหลดไม่ครบให้ปฏิเสธ
+
+**กันงานทับกัน** (ไม่มี Lock ข้ามเครื่อง เพราะไม่ได้ Sync อัตโนมัติ)
+
+- ทุก Project เก็บ Lineage: revision ปัจจุบัน + Pack ล่าสุดที่ Import มา
+- เมื่อ Unpack แล้วพบว่าเครื่องนี้มี Project เดียวกันอยู่แล้ว:
+  - ถ้าเครื่องนี้ยังไม่ได้แก้ต่อจากครั้งก่อน → แทนที่ได้เลย (เก็บ Backup ของเดิม)
+  - ถ้าทั้ง 2 เครื่องแก้คนละทาง (Diverged) → เตือน และให้เลือกว่าจะเก็บทั้งคู่เป็น 2 Project หรือใช้ของใหม่ (เก็บ Backup ของเดิม) — **ไม่ Merge อัตโนมัติใน v1**
+- หน้า Project แสดง "Pack ล่าสุดเมื่อ ... จากเครื่อง ..." เพื่อเตือนความจำ
+
+**Library Pack** สำหรับ Skills / Global Knowledge / Global Assets / Presets / Pronunciation Dictionary — Export และ Import แบบเดียวกัน เลือกเฉพาะส่วนที่ต้องการได้
+
+**สิ่งที่ไม่ย้าย:** API Key (ใส่เองทั้ง 2 เครื่อง), `app.db`, Knowledge Index และ Cache — แต่ละเครื่องสร้างของตัวเอง
+
+ทางเลือกในอนาคต: เชื่อม Google Drive API ให้ Pack/Unpack ขึ้นลงอัตโนมัติ (ต้องใช้ OAuth และส่งข้อมูลออกนอกเครื่อง จึงต้องมี ADR แยก)
 
 ทางเลือกในอนาคต (ไม่อยู่ใน v1): ให้เครื่อง C ส่งงานหนัก (whisper, Render) ไปทำบนเครื่อง G ผ่าน LAN (Remote Worker) — ต้องมี ADR และ Security Review แยก เพราะต้องเปิด Network Service ซึ่งขัดกับหลักปัจจุบัน
 
@@ -430,7 +452,7 @@ packages/contracts/  (JSON Schema, versioned)
 
 - Create / Open / Close Project
 - Project Metadata, Settings, Snapshot, Version, Recovery
-- Project Export / Import (เป็น Package เดียว)
+- Project Pack / Unpack เป็นไฟล์เดียว สำหรับย้ายเครื่องและ Backup (§3.5)
 
 **Project Package Format:**
 
@@ -441,7 +463,7 @@ MyVideo.acsproj/
 ├── assets/               (Project Managed Assets)
 ├── snapshots/
 ├── knowledge/            (Project notes — Markdown)
-└── project.lock          (เครื่องที่กำลังเปิด Project — ดู §3.5)
+└── project.lock          (กันเปิด Project ซ้ำ 2 หน้าต่างบนเครื่องเดียวกัน)
 ```
 
 - Cache (Proxy / Thumbnail / Waveform) ไม่อยู่ใน Package — เก็บต่อเครื่องเพื่อไม่ให้ Sync ข้ามเครื่อง (§3.5)
@@ -549,6 +571,21 @@ AI ห้ามแก้ Timeline โดยตรง ต้องส่ง Propo
 
   แต่ละ Preset เก็บ Resolution, FPS, Codec/Bitrate, Loudness Target, ความยาวสูงสุด และ Safe Zone พร้อมวันที่อัปเดตข้อมูล
 - **Batch Export:** สั่ง Export ทุกแพลตฟอร์มในครั้งเดียว ถ้า Preset หลายตัวมี Spec ตรงกัน Render ครั้งเดียวแล้วใช้ไฟล์ซ้ำ และเตือนเมื่อความยาวเกินข้อจำกัดของแพลตฟอร์ม
+
+### 4.5.1 Timeline Interchange (Export ไปโปรแกรมตัดต่ออื่น)
+
+- **รูปแบบ:** OpenTimelineIO (`.otio`) เป็นหลัก, FCPXML และ EDL (พื้นฐานที่สุด) เป็นทางเลือก — เลือกตามโปรแกรมปลายทาง และต้องทดสอบกับโปรแกรมจริง
+- **ส่งออกได้ตรง:** Clips, Tracks, In/Out, ตำแหน่งบน Timeline, Markers (ใช้บอกขอบ Scene), ระดับเสียงพื้นฐาน
+- **มักแปลงไม่ครบ:** Effects, Transitions บางแบบ, Keyframes, สไตล์ซับไตเติลและข้อความ, Speed Ramp
+- **วิธีชดเชย:**
+  - ซับไตเติล → ส่งออกเป็น **SRT** (หรือ ASS ถ้าต้องการสไตล์) แยกไฟล์
+  - ข้อความหรือซับแบบไฮไลต์คำ → เลือก Render เป็นวิดีโอพื้นหลังโปร่งใส (เช่น ProRes 4444 ที่มี Alpha) แล้ววางเป็น Track บนสุด หน้าตาจะเหมือนในแอปทุกประการ
+  - เสียง → ส่งออก **Stems** แยก (เสียงพากย์ / เพลง / Sound Effect)
+  - สร้าง **Export Report** บอกว่าส่วนไหนแปลงไม่ได้
+- **Export Package:** โฟลเดอร์ที่มีไฟล์ Timeline + Media ที่ใช้ (Original หรือ Proxy ตามเลือก) + SRT + Stems เพื่อให้ Relink ในโปรแกรมปลายทางได้ง่าย
+- Time Model แบบ Integer/Rational (§4.3) ช่วยให้แปลงเป็น Frame ของปลายทางได้โดยไม่เพี้ยน
+- Export แยกตาม Output Variant (9:16 และ 16:9)
+- การ Import กลับ (Round-trip) ไม่อยู่ใน v1
 - **Safe Zone Overlay** ใน Preview แสดงพื้นที่ที่ UI ของแต่ละแพลตฟอร์มบัง
 - **Subtitle Styles:** ไฮไลต์ทีละคำ (Karaoke) จาก Word Timing, ตัดบรรทัดภาษาไทยด้วย Word Segmentation (ห้ามตัดกลางคำ), จำกัดตัวอักษรต่อบรรทัด
 - **Audio:** Loudness Normalization (ตั้งค่าเป้าหมายได้ เช่น -14 LUFS), Ducking เพลงประกอบเมื่อมีเสียงพากย์
@@ -697,6 +734,21 @@ Asset Manager (+ Provenance)
 | **Edge TTS** | **หลัก (ฟรี)** | มีเสียงไทยแบบ Neural (เช่น `th-TH-PremwadeeNeural`, `th-TH-NiwatNeural` — ต้องดึงรายชื่อจริงจาก Service) |
 | TTS API แบบเสียเงิน (เพิ่มได้หลายเจ้า) | สำรอง / คุณภาพสูง | ผ่าน Provider Adapter มาตรฐาน |
 | อัดเสียงเอง / Import ไฟล์เสียง | Optional | หา Word Timing ด้วย Alignment |
+
+**ตัวเลือกสำรองแบบเสียเงิน** (ข้อมูลจากการค้นหาเบื้องต้น ราคาและเงื่อนไขต้องตรวจจากผู้ให้บริการ และต้องฟังเทียบเสียงไทยจริงก่อนเลือก):
+
+| Provider | ที่มา | จุดเด่น |
+|---|---|---|
+| **Azure AI Speech** | ต่างประเทศ | **แนะนำเป็นสำรองอันดับแรก:** มีเสียงไทยชื่อชุดเดียวกับที่ Edge TTS ใช้ (ต้องฟังยืนยัน) จึงสลับมาแล้วเสียงไม่เปลี่ยน, เป็น API ทางการ, มี SSML และ Word Boundary |
+| Google Cloud Text-to-Speech | ต่างประเทศ | มีเสียงไทย, API ทางการ |
+| ElevenLabs | ต่างประเทศ | เสียงเป็นธรรมชาติ, Voice Cloning (ราคาสูงกว่า) |
+| OpenAI TTS | ต่างประเทศ | รองรับหลายภาษารวมไทย แต่เสียงถูกปรับมาสำหรับภาษาอังกฤษเป็นหลัก |
+| Botnoi Voice | ไทย | เสียงจำนวนมากหลายภาษา (รวมภาษาอาเซียน), คิดเงินตามการใช้งาน |
+| iApp Technology (เสียง Kaitom, Cee) | ไทย | รองรับประโยคไทยปนอังกฤษ, ใช้ API Key, คิดเป็นเครดิตต่อจำนวนตัวอักษร |
+| VAJA (NECTEC ผ่าน AI for Thai) | ไทย (หน่วยงานรัฐ) | เอนจิน TTS ไทย/อังกฤษของ NECTEC ให้บริการผ่านแพลตฟอร์ม AI for Thai |
+| Paxa Labs | ไทย | เสียงพูดไทย/อังกฤษ/จีนปนกันในประโยคเดียวได้ |
+
+ใน M0 ให้ทำ **TTS Bake-off:** ใช้สคริปต์ทดสอบชุดเดียวกัน (มีตัวเลข, คำภาษาอังกฤษ, ชื่อเฉพาะ, ประโยคยาว) แล้วให้คะแนนความถูกต้องของวรรณยุกต์, ความเป็นธรรมชาติ, Word Timing และราคา
 
 **ข้อควรระวังของ Edge TTS:**
 
@@ -1118,7 +1170,7 @@ Tool ทุกตัว: ตรวจ Permission + Project Scope, มี Input/O
 
 เปิดใช้: WAL, Foreign Keys, Migrations (ต่อไฟล์), Explicit Indexes, FTS5, sqlite-vec (optional), `busy_timeout`
 
-> ระวัง: เปิด SQLite (WAL) ผ่าน Network Drive ไม่ปลอดภัย ส่วน Project ใน Cloud Sync Folder ใช้ได้เฉพาะภายใต้กฎ §3.5 (Lock + Checkpoint ตอนปิด + ไม่เปิดพร้อมกัน 2 เครื่อง)
+> ระวัง: ห้ามเปิด SQLite (WAL) ผ่าน Network Drive หรือโฟลเดอร์ที่ Cloud Sync อยู่ ให้ย้ายงานข้ามเครื่องด้วย Project Pack / Unpack (§3.5)
 
 ## 7.2 Core Tables
 
@@ -1489,7 +1541,7 @@ Garbage Collection ต้องตรวจ: Active Project References, Workflow
 Reference Hardware มี 2 Profile (ต้องใส่สเปกจริง):
 
 - **Profile G:** เครื่องที่มี NVIDIA GPU
-- **Profile C:** เครื่องที่ไม่มี NVIDIA (CPU / การ์ดจอออนบอร์ด)
+- **Profile C:** เครื่อง Intel ที่ไม่มี NVIDIA (CPU + การ์ดจอออนบอร์ด Intel, Encode ด้วย Quick Sync)
 
 ค่าในตารางเป็นของ Profile G เว้นแต่จะระบุไว้ Profile C ต้องผ่านทุกข้อโดยใช้ Proxy ยกเว้นค่า Export และถอดเสียงที่แยกไว้
 
@@ -1504,7 +1556,8 @@ Reference Hardware มี 2 Profile (ต้องใส่สเปกจริ�
 | Playback 1080p30, 3V+2A tracks (proxy) | dropped frames < 1% |
 | Playback 1080×1920 (9:16) 30fps, 3V+2A + Subtitle (proxy) | dropped frames < 1% |
 | Export คลิปสั้น 60 วินาที 1080×1920 — Profile G (NVENC) | ≤ 45 s |
-| Export คลิปสั้น 60 วินาที 1080×1920 — Profile C | ≤ 3 นาที |
+| Export คลิปสั้น 60 วินาที 1080×1920 — Profile C (Quick Sync) | ≤ 90 s |
+| Pack / Unpack Project 2 GB | ≤ 60 s (ไม่รวมเวลาอัปโหลด/ดาวน์โหลด) |
 | ถอดเสียง/Alignment เสียง 60 วินาที — Profile G | ≤ 15 s |
 | ถอดเสียง/Alignment เสียง 60 วินาที — Profile C | ≤ 90 s (หรือใช้ Cloud STT) |
 | สร้างเสียง TTS สคริปต์ 60 วินาที (Edge TTS) | ≤ 20 s |
@@ -1621,14 +1674,16 @@ ai-content-studio/
 - Contract Codegen Pipeline (Schema → Rust/Python/TS) ใน CI
 - Edge TTS ภาษาไทย: คุณภาพเสียง, Word Boundary ใช้ได้หรือไม่, Rate Limit
 - whisper ภาษาไทยบนทั้ง 2 เครื่อง: ความแม่นยำ Word Timing และความเร็ว
-- Sync Project ระหว่าง 2 เครื่องผ่านโฟลเดอร์ Sync (Lock, Checkpoint, Conflict)
+- Project Pack / Unpack ระหว่าง 2 เครื่อง + ตรวจจับงานที่แก้คนละทาง
+- TTS Bake-off เสียงไทย: Edge TTS เทียบกับตัวสำรอง (§4.15.1)
+- Export OTIO / FCPXML แล้วเปิดในโปรแกรมตัดต่อปลายทางได้จริง
 - Capability Probe: Claude Code และ OpenCode + DeepSeek เรียก MCP Bridge ได้จริง
 
 Exit Criteria: มี ADR-001 ถึง ADR-006 ที่ตัดสินจากผล Spike พร้อมตัวเลข
 
 ## M1 — Foundation
 
-Tauri + React, Rust Core, Storage (app.db/project.db), Workspace, Project Package, Asset Import + Metadata, Media Preview (single clip), Autosave, Crash Recovery, Basic Permission Engine, Job Queue, Logging/Tracing, i18n
+Tauri + React, Rust Core, Storage (app.db/project.db), Workspace, Project Package + Pack/Unpack, Asset Import + Metadata, Media Preview (single clip), Autosave, Crash Recovery, Basic Permission Engine, Job Queue, Logging/Tracing, i18n
 
 Exit Criteria: เปิด/สร้าง/ปิด Project ได้, Kill Process ระหว่างแก้ไขแล้วเปิดใหม่ข้อมูลไม่หาย (ทดสอบอัตโนมัติ)
 
@@ -1648,7 +1703,7 @@ Exit Criteria: สร้างคลิปสั้น 9:16 ความยา�
 
 ## M3 — AI Ecosystem
 
-Agent Runtime, Workflow Engine เต็มรูปแบบ (Branch/Parallel/Loop/Approval), Service Registry, MCP Gateway + Bridge (Read Tools + Proposals + Skill Tools), Context Packager, Result Validator, Budget/Egress Policy, Skill System เต็มรูปแบบ (Editor, Import, Skill Proposal), Workflow สำหรับคลิปแนวเล่าเรื่อง (Use Case B), Local ML Pack (optional), Output Variants 9:16 ↔ 16:9 + AI Reframe, Batch Export ทุกแพลตฟอร์ม
+Agent Runtime, Workflow Engine เต็มรูปแบบ (Branch/Parallel/Loop/Approval), Service Registry, MCP Gateway + Bridge (Read Tools + Proposals + Skill Tools), Context Packager, Result Validator, Budget/Egress Policy, Skill System เต็มรูปแบบ (Editor, Import, Skill Proposal), Workflow สำหรับคลิปแนวเล่าเรื่อง (Use Case B), Local ML Pack (optional), Output Variants 9:16 ↔ 16:9 + AI Reframe, Batch Export ทุกแพลตฟอร์ม, Timeline Interchange (OTIO / FCPXML / EDL + SRT + Stems)
 
 Exit Criteria: AI Desktop ภายนอกอ่าน Project และส่ง Edit Proposal ได้ผ่าน Permission; Workflow ที่ Crash ระหว่างทาง Resume ได้
 
@@ -1666,7 +1721,7 @@ Exit Criteria: AI ดึงข้อมูลจาก Knowledge Base ตาม 
 
 ## M6 — Production
 
-Plugin SDK (WASM), Advanced Editing (Transitions/Effects/Keyframes ครบ), OTIO Export, Vision Indexing, Security Review, Performance Optimization, Installer + Update Script, Backup/Restore, Skill Scripts (Sandboxed), Documentation
+Plugin SDK (WASM), Advanced Editing (Transitions/Effects/Keyframes ครบ), Vision Indexing, Security Review, Performance Optimization, Installer + Update Script, Backup/Restore, Skill Scripts (Sandboxed), Documentation
 
 Exit Criteria: ติดตั้งบน Windows สะอาด, อัปเดต, Backup/Restore ได้, ผ่าน Security Review และ Performance Benchmark ทั้งหมด
 
@@ -1707,8 +1762,9 @@ Exit Criteria: ติดตั้งบน Windows สะอาด, อัปเ
 | ADR-022 | Observability (Logs, Tracing, Crash Reporting) |
 | ADR-023 | Skill System (Format, Loading, Versioning, Security, MCP Sharing) |
 | ADR-024 | Scene Model, Word Timing & Output Variants |
-| ADR-025 | Hardware Profiles & Multi-machine Project Sync |
-| ADR-026 | TTS Provider Abstraction (Edge TTS หลัก, Fallback, Cache) |
+| ADR-025 | Hardware Profiles & Project Pack/Unpack ข้ามเครื่อง |
+| ADR-026 | TTS Provider Abstraction (Edge TTS หลัก, Azure สำรอง, Fallback, Cache) |
+| ADR-027 | Timeline Interchange (OTIO / FCPXML / EDL) |
 
 > ADR จาก v2.0 ที่ถูกรวม: Multi-Desktop AI Integration + Client Capability Registry + Manual/Automated Handoff → ADR-013; Cross-Client Task Handoff + Handoff Task Contract → ADR-014; Cross-Client Workflow Orchestration → ADR-010; Shared AI Workspace / Desktop Extension Packaging → ประเมินใน ADR-012/013
 
@@ -1789,11 +1845,14 @@ AI Content Studio จะถือว่าบรรลุเป้าหมา�
 | 8 | TTS | เลือกได้หลายเจ้า, Edge TTS เป็นหลัก (ฟรี) | §4.15.1, ADR-026 |
 | 9 | Claude / DeepSeek Harness | เลือกที่เข้ากันที่สุด → Claude Code (หลัก) + Claude Desktop, DeepSeek ใน OpenCode | §5.6 |
 
+| 10 | ชิปของเครื่องที่ไม่มี NVIDIA | Intel | §3.5 (Quick Sync), §15 |
+| 11 | วิธีย้ายงานระหว่าง 2 เครื่อง | อัปโหลด Google Drive ด้วยมือ | §3.5 Project Pack / Unpack, ADR-025 |
+| 12 | TTS แบบเสียเงินสำรอง | เจ้าดังที่มี API + เจ้าของไทย | §4.15.1 รายชื่อ + TTS Bake-off |
+| 13 | Export ไปโปรแกรมตัดต่ออื่น | ต้องการ | §4.5.1, M3, ADR-027 |
+
 # Appendix B — Open Questions
 
-1. เครื่องที่ไม่มี NVIDIA ใช้ CPU / การ์ดจอออนบอร์ดของ Intel หรือ AMD (กำหนดว่าใช้ Quick Sync หรือ AMF ได้ไหม)
-2. จะ Sync ระหว่าง 2 เครื่องด้วยอะไร (OneDrive / Google Drive / Syncthing / ฮาร์ดดิสก์ภายนอก)
-3. มี TTS แบบเสียเงินที่อยากใช้เป็นตัวสำรองไหม
-4. ยังต้องการ Export ไปยัง NLE อื่น (OTIO / FCPXML) หรือไม่
+1. โปรแกรมตัดต่อปลายทางคือตัวไหน (เช่น DaVinci Resolve, Premiere Pro, CapCut) — กำหนดว่าต้องเน้น OTIO, FCPXML หรือ EDL
+2. งบต่อเดือนสำหรับ TTS แบบเสียเงิน (ใช้ตั้ง Budget Limit เริ่มต้น)
 
-**END OF TECHNICAL ARCHITECTURE v2.3**
+**END OF TECHNICAL ARCHITECTURE v2.4**
