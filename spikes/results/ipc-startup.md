@@ -5,7 +5,8 @@ Targets (Spec §15): UI interactive ≤ 3 s (P95), Python worker ready ≤ 5 s (
 | Machine | UI ready P95 | Worker ready P95 | Token on cmdline | Pipe ACL (other user denied) | Pass |
 |---|---|---|---|---|---|
 | Cloud Linux + Xvfb (release, 5 runs) | 837 ms | 180 ms | no (checked /proc cmdline + environ) | n/a (socket file 0600) | ✅ |
-| GitHub windows-latest (no GPU, first launch of a fresh exe) | 7,184 ms | 7,259 ms | — | — | ⚠️ cold start; warm runs being measured |
+| GitHub windows-latest, cold (1st launch of a fresh exe: Defender scan + WebView2 first init) | 6,586 ms | 6,665 ms | — | — | ⚠️ cold only |
+| GitHub windows-latest, warm (2nd / 3rd launch) | **805 / 670 ms** | **961 / 857 ms** | — | — | ✅ |
 | G | PENDING-USER | PENDING-USER | PENDING-USER | PENDING-USER | |
 | C | PENDING-USER | PENDING-USER | PENDING-USER | PENDING-USER | |
 
