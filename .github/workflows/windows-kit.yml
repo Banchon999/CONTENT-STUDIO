@@ -20,6 +20,7 @@ jobs:
 
       - name: Build desktop app + tools
         run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
           pnpm install --frozen-lockfile
           pnpm -C apps/desktop tauri build --no-bundle
           cargo build --release -p mcp-gateway -p mcp-bridge -p render -p project --bins
@@ -28,11 +29,13 @@ jobs:
       - name: Build preview page
         working-directory: spikes/preview-a-webcodecs
         run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
           npm ci --no-audit --no-fund
           npx vite build
 
       - name: Assemble kit
         run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
           $k = "kit/ACS-M0-TestKit"
           New-Item -ItemType Directory -Force "$k/bin","$k/tools","$k/scripts","$k/spikes","$k/ai-worker","$k/results" | Out-Null
           Copy-Item tools/m0-kit/* $k -Recurse -Force
@@ -56,9 +59,11 @@ jobs:
           "built from $env:GITHUB_SHA on $(Get-Date -Format s)Z" | Out-File "$k/VERSION.txt"
 
       - name: Self-check on this Windows runner (no GPU)
+        id: selfcheck
+        continue-on-error: true
         working-directory: kit/ACS-M0-TestKit
-        env: { PATH_PREFIX: "" }
         run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
           $env:PATH = "$PWD\ffmpeg\bin;$PWD\tools;$env:PATH"
           New-Item -ItemType Directory -Force ../ci-checks | Out-Null
           tools/uv.exe sync --project ai-worker
@@ -70,7 +75,12 @@ jobs:
           if (-not $p.WaitForExit(90000)) { $p.Kill(); "desktop did not report within 90 s" | Tee-Object ../ci-checks/startup-error.txt }
           Get-Content ../ci-checks/startup.jsonl -ErrorAction SilentlyContinue
           Remove-Item Env:ACS_EXIT_AFTER_READY, Env:ACS_STARTUP_LOG
-          Remove-Item ai-worker/.venv -Recurse -Force
+
+      - name: Strip machine-specific files from the kit
+        if: always()
+        working-directory: kit/ACS-M0-TestKit
+        run: |
+          Remove-Item ai-worker/.venv, results/* -Recurse -Force -ErrorAction SilentlyContinue
 
       - uses: actions/upload-artifact@v4
         with:
