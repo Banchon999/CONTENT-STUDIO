@@ -1,0 +1,15 @@
+[package]
+name = "subtitles"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+timeline = { path = "../timeline" }
+thai-text = { path = "../thai-text" }
+serde.workspace = true
+
+[dev-dependencies]
+render = { path = "../render" }
+serde_json.workspace = true
+tempfile = "3"
