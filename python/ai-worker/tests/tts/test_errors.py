@@ -116,3 +116,8 @@ async def test_tls_certificate_failure_is_unavailable_not_retried(tmp_path):
     with pytest.raises(TtsUnavailable):
         await p.synthesize(req(tmp_path))
     assert sleeps == []
+
+
+def test_rate_limit_is_transient_not_quota():
+    assert isinstance(classify_http(429, "Rate limit exceeded"), TtsTransientError)
+    assert isinstance(classify_http(429, "Too many requests, limit exceeded"), TtsTransientError)

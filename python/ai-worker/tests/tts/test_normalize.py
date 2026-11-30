@@ -23,3 +23,13 @@ def test_decimals_and_percent():
 def test_lexicon_replaces_whole_words():
     assert normalize("ใช้ TikTok", {"TikTok": "ติ๊กต็อก"}) == "ใช้ ติ๊กต็อก"
     assert normalize("TikTokers", {"TikTok": "ติ๊กต็อก"}) == "TikTokers"
+
+
+def test_numbers_glued_to_thai_letters_are_read_whole():
+    assert normalize("ราคา1,250บาท", {}) == "ราคาหนึ่งพันสองร้อยห้าสิบบาท"
+    assert normalize("ลด50%", {}) == "ลดห้าสิบเปอร์เซ็นต์"
+
+
+def test_thai_lexicon_keys_do_not_match_inside_longer_words():
+    assert normalize("กรุงเทพ", {"กร": "กอน"}) == "กรุงเทพ"
+    assert normalize("ไป กร ด้วย", {"กร": "กอน"}) == "ไป กอน ด้วย"

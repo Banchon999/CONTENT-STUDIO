@@ -128,6 +128,13 @@ impl ProjectPackage {
         Ok(ids)
     }
 
+    /// Ordered (sync id, revision at that sync), oldest first.
+    pub fn sync_points(&self) -> Result<Vec<(String, u64)>, ProjectError> {
+        let mut st = self.conn().prepare("SELECT sync_id, revision FROM sync_points ORDER BY seq")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     pub fn commit_revision(&mut self, summary: &str) -> Result<u64, ProjectError> {
         let tx = self.conn_mut().transaction()?;
         tx.execute("UPDATE project_meta SET revision = revision + 1", [])?;

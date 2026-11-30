@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-QUOTA_WORDS = ("quota", "credit", "insufficient", "billing", "limit exceeded", "exceeded")
+QUOTA_WORDS = ("quota", "credit", "insufficient", "billing", "payment")
 
 
 class TtsError(Exception):

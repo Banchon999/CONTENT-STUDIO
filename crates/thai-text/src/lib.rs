@@ -31,8 +31,19 @@ fn segments(text: &str) -> Vec<(usize, usize, Kind)> {
         } else {
             Kind::Punct
         };
+        let n = out.len();
+        let spaced_yamok = s.starts_with(MAI_YAMOK)
+            && n >= 2
+            && out[n - 1].2 == Kind::Space
+            && out[n - 2].2 == Kind::Word
+            && out[n - 1].1 == start;
         match out.last_mut() {
             Some(prev) if s.starts_with(MAI_YAMOK) && prev.2 == Kind::Word && prev.1 == start => prev.1 = end,
+            // Royal Institute spelling "เด็ก ๆ": keep word, space and ๆ together so ๆ never starts a line.
+            _ if spaced_yamok => {
+                out.pop();
+                out[n - 2].1 = end;
+            }
             _ => out.push((start, end, kind)),
         }
         start = end;
@@ -47,7 +58,12 @@ pub fn segment_words(text: &str) -> Vec<&str> {
 
 /// Text for an FTS5 `unicode61` column: words separated by single spaces.
 pub fn to_fts_text(text: &str) -> String {
-    segment_words(text).join(" ")
+    segment_words(text)
+        .iter()
+        .map(|w| w.chars().filter(|c| *c != MAI_YAMOK && !c.is_whitespace()).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Columns a string occupies: one per grapheme cluster, so Thai above/below vowels and tone marks add nothing.

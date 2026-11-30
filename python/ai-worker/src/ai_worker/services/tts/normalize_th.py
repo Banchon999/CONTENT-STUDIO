@@ -43,7 +43,8 @@ def number_to_thai(n: int) -> str:
     return head + tail
 
 
-NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(%?)")
+THAI = re.compile(r"[\u0E00-\u0E7F]")
+NUMBER = re.compile(r"(?<![A-Za-z0-9.,])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(%?)")
 
 
 def _read_number(m: re.Match[str]) -> str:
@@ -57,5 +58,8 @@ def _read_number(m: re.Match[str]) -> str:
 
 def normalize(text: str, lexicon: dict[str, str]) -> str:
     for word, spoken in sorted(lexicon.items(), key=lambda kv: -len(kv[0])):
-        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(word)}(?![A-Za-z0-9])", spoken, text)
+        # Thai has no spaces between words: until word segmentation is shared with Python (ADR-017),
+        # Thai keys only match when not glued to other Thai letters, so they never corrupt longer words.
+        edge = r"A-Za-z0-9\u0E00-\u0E7F" if THAI.search(word) else r"A-Za-z0-9"
+        text = re.sub(rf"(?<![{edge}]){re.escape(word)}(?![{edge}])", lambda _m, s=spoken: s, text)
     return NUMBER.sub(_read_number, text)

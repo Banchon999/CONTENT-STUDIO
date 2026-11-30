@@ -13,3 +13,7 @@ def test_any_input_change_changes_key():
         args = list(base)
         args[i] = changed
         assert params_hash(*args) != params_hash(*base)
+
+
+def test_volume_is_part_of_the_key():
+    assert params_hash("ก", "edge", "v", "+0%", "+0Hz", "+0%") != params_hash("ก", "edge", "v", "+0%", "+0Hz", "+20%")

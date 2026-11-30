@@ -78,6 +78,10 @@ pub enum PackError {
     Truncated,
     #[error("pack file was not finished writing")]
     Incomplete,
+    #[error("pack contains an unsafe path: {0}")]
+    UnsafePath(String),
+    #[error("pack does not contain this project (project.json missing or wrong id)")]
+    NotAProject,
     #[error("pack format {found} is newer than this app supports")]
     UnsupportedSchema { found: u32 },
     #[error(transparent)]
@@ -233,6 +237,37 @@ fn read_pack_manifest(zip: &mut ZipArchive<File>) -> Result<PackManifest, PackEr
     serde_json::from_value(probe).map_err(|_| PackError::Truncated)
 }
 
+/// A manifest path must stay inside the staging folder: relative, '/'-separated, no `..`, `.`, `\\`, `:` or empty parts.
+fn check_rel(p: &str) -> Result<(), PackError> {
+    let bad = p.is_empty()
+        || p.starts_with('/')
+        || p.contains('\\')
+        || p.contains(':')
+        || p.split('/').any(|c| c.is_empty() || c == "." || c == "..");
+    if bad { Err(PackError::UnsafePath(p.to_string())) } else { Ok(()) }
+}
+
+fn check_manifest_paths(m: &PackManifest) -> Result<(), PackError> {
+    for e in &m.entries {
+        check_rel(&e.path)?;
+    }
+    for x in &m.external_assets {
+        check_rel(&x.pack_path)?;
+        check_rel(&x.file_name)?;
+        if x.file_name.contains('/') {
+            return Err(PackError::UnsafePath(x.file_name.clone()));
+        }
+        let ulid_like = x.asset_id.len() == 26 && x.asset_id.chars().all(|c| c.is_ascii_alphanumeric());
+        if !ulid_like {
+            return Err(PackError::UnsafePath(x.asset_id.clone()));
+        }
+        if !m.entries.iter().any(|e| e.path == x.pack_path) {
+            return Err(PackError::UnsafePath(x.pack_path.clone()));
+        }
+    }
+    Ok(())
+}
+
 fn extract_verified(zip: &mut ZipArchive<File>, m: &PackManifest, into: &Path) -> Result<(), PackError> {
     for e in &m.entries {
         let mut entry = zip.by_name(&e.path).map_err(|_| PackError::Truncated)?;
@@ -293,10 +328,16 @@ pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, P
     }
     let mut zip = ZipArchive::new(File::open(pack_file)?).map_err(|_| PackError::Truncated)?;
     let m = read_pack_manifest(&mut zip)?;
+    check_manifest_paths(&m)?;
 
     let temp = projects_root.join(format!(".unpack-{}", ulid::Ulid::new()));
     fs::create_dir_all(&temp)?;
-    let staged = extract_verified(&mut zip, &m, &temp).and_then(|_| adopt_externals(&temp, &m));
+    let staged = extract_verified(&mut zip, &m, &temp)
+        .and_then(|_| match read_manifest(&temp) {
+            Ok(pj) if pj.id == m.project_id => Ok(()),
+            _ => Err(PackError::NotAProject),
+        })
+        .and_then(|_| adopt_externals(&temp, &m));
     if let Err(e) = staged {
         let _ = fs::remove_dir_all(&temp);
         return Err(e);
@@ -310,14 +351,16 @@ pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, P
 
     let decision = (|| -> Result<UnpackOutcome, PackError> {
         let local = ProjectPackage::open(&target)?;
-        let lineage = local.lineage()?;
+        let points = local.sync_points()?;
         let (rev, synced) = (local.revision()?, local.last_sync_revision()?);
         local.close()?;
-        if lineage.contains(&m.sync_id) {
+        if points.iter().any(|(id, _)| *id == m.sync_id) {
             return Ok(UnpackOutcome::UpToDate { path: target.clone() });
         }
+        // Fast-forward when nothing changed locally since a sync point that the pack also contains.
+        // (Any such point, not only the last: an unedited re-pack or a crash mid-pack adds extra local points.)
         let clean = rev == synced;
-        let descends = lineage.last().is_some_and(|last| m.lineage.contains(last));
+        let descends = points.iter().any(|(id, r)| *r == rev && m.lineage.contains(id));
         if !(clean && descends) {
             return Ok(UnpackOutcome::Diverged { local_revision: rev, pack_revision: m.revision });
         }

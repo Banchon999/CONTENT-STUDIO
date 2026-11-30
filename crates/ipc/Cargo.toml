@@ -12,6 +12,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 getrandom = "0.3"
 hex = "0.4"
+sha2 = "0.10"
 
 [target."cfg(windows)".dependencies]
 widestring = "1"

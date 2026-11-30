@@ -17,8 +17,14 @@ impl Address {
     /// A stable, per-user address (e.g. the MCP gateway that bridges find without configuration).
     pub fn well_known(service: &str) -> Address {
         let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "user".into());
-        let user: String = user.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
-        Address { id: format!("{service}-{user}") }
+        Self::well_known_for(service, &user)
+    }
+
+    /// Stable per-user name; the user name is hashed so non-ASCII (e.g. Thai) names never collide.
+    pub fn well_known_for(service: &str, user: &str) -> Address {
+        use sha2::{Digest, Sha256};
+        let h = hex::encode(Sha256::digest(user.to_lowercase().as_bytes()));
+        Address { id: format!("{service}-{}", &h[..16]) }
     }
 
     pub fn from_client_path(path: &str) -> Address {

@@ -120,3 +120,48 @@ def test_worker_package_never_imports_sqlite3():
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
+
+
+class LeaseLosingCore(FakeCore):
+    """Answers lease-lost to heartbeat/complete for the first job, then serves a second job normally."""
+
+    def _serve(self):
+        conn, _ = self.srv.accept()
+        lost_once = False
+        while (msg := _recv(conn)) is not None:
+            self.calls.append(msg)
+            m, rid = msg["method"], msg["id"]
+            if m == "hello":
+                _send(conn, {"jsonrpc": "2.0", "id": rid, "result": {"ok": True}})
+            elif m == "job.lease":
+                job = self.jobs.pop(0) if self.jobs else None
+                _send(conn, {"jsonrpc": "2.0", "id": rid, "result": job})
+            elif m in ("job.heartbeat", "job.complete", "job.fail") and not lost_once:
+                lost_once = True
+                _send(conn, {"jsonrpc": "2.0", "id": rid, "error": {"code": -32010, "message": "lease lost"}})
+            else:
+                _send(conn, {"jsonrpc": "2.0", "id": rid, "result": {"ok": True}})
+                if m in ("job.complete", "job.fail") and not self.jobs:
+                    self.done.set()
+
+
+@posix_only
+def test_lease_loss_and_bad_payload_do_not_kill_the_worker():
+    core = LeaseLosingCore([
+        {"id": "J1", "pool": "llm", "attempt": 1, "payload": {"kind": "echo", "text": "a"}},
+        {"id": "J2", "pool": "llm", "attempt": 1, "payload": ["not", "a", "dict"]},
+        {"id": "J3", "pool": "llm", "attempt": 1, "payload": {"kind": "echo", "text": "c"}},
+    ])
+    client = RpcClient.connect(core.path)
+    client.hello(token="t", contract_version="1.0", peer_id="w")
+    stop = threading.Event()
+    t = threading.Thread(target=run_worker, args=(client, ["llm"], BUILTIN_HANDLERS), kwargs={"stop": stop, "idle_sleep": 0.01})
+    t.start()
+    assert core.done.wait(5), [c["method"] for c in core.calls]
+    stop.set()
+    t.join(5)
+    assert not t.is_alive()
+    done = [c["params"]["job_id"] for c in core.calls if c["method"] in ("job.complete", "job.fail")]
+    assert done[-1] == "J3"
+    bad = next(c for c in core.calls if c["method"] == "job.fail" and c["params"]["job_id"] == "J2")
+    assert bad["params"]["retryable"] is False

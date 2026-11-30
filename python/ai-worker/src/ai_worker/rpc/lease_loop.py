@@ -6,7 +6,9 @@ import threading
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from .client import RpcClient
+from .client import RpcClient, RpcRemoteError
+
+LEASE_LOST = -32010
 
 Handler = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -22,6 +24,9 @@ class JobFailed(Exception):
 
 def _run_one(client: RpcClient, job: dict[str, Any], handlers: Mapping[str, Handler], lease_secs: int) -> None:
     job_id = job["id"]
+    if not isinstance(job.get("payload"), dict):
+        client.call("job.fail", {"job_id": job_id, "message": "invalid job payload (not an object)", "retryable": False})
+        return
     kind = job["payload"].get("kind")
     handler = handlers.get(kind)
     if handler is None:
@@ -66,6 +71,11 @@ def run_worker(
             job = client.call("job.lease", {"pool": pool, "lease_secs": lease_secs})
             if job:
                 got_work = True
-                _run_one(client, job, handlers, lease_secs)
+                try:
+                    _run_one(client, job, handlers, lease_secs)
+                except RpcRemoteError as e:
+                    if e.code != LEASE_LOST:
+                        raise
+                    # The job was handed to another worker (e.g. after the machine slept); drop our result.
         if not got_work:
             stop.wait(idle_sleep)

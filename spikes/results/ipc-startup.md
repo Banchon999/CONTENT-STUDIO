@@ -13,3 +13,7 @@ Pipe ACL check (manual): sign in as a second Windows user and run
 `python -c "open(r'\\.\pipe\<name from ACS_IPC_ADDRESS>', 'r+b')"` → must fail with PermissionError.
 
 Automated tests: `cargo test -p ipc -p queue -p core-app` (handshake, lease/heartbeat/expiry, supervisor restart with a real Python worker killed mid-job) and `uv run pytest` in `python/ai-worker`.
+
+Note from final review: the pipe DACL grants the **owner**. If Studio is started elevated ("Run as administrator") the
+owner becomes BUILTIN\Administrators and unelevated AI clients are refused (the bridge would say "not running").
+Check on Windows: start Studio normally (not elevated). If this bites, switch the SDDL to the explicit user SID (ADR-006).

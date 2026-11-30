@@ -91,7 +91,7 @@ class EdgeTtsProvider:
                         word_timings=words,
                         provider=self.name,
                         voice=req.voice,
-                        params_hash=params_hash(req.text, self.name, req.voice, req.rate, req.pitch),
+                        params_hash=params_hash(req.text, self.name, req.voice, req.rate, req.pitch, req.volume),
                     )
                 except Exception as e:  # noqa: BLE001 — every failure is classified below
                     part.unlink(missing_ok=True)

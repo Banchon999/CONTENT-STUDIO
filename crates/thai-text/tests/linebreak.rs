@@ -50,3 +50,11 @@ fn spaces_do_not_start_or_end_lines() {
         assert_eq!(l, l.trim(), "{l:?}");
     }
 }
+
+#[test]
+fn spaced_mai_yamok_never_starts_a_line() {
+    let lines = break_lines("เด็ก ๆ ชอบมาก", 4);
+    assert!(lines.iter().all(|l| !l.starts_with('ๆ')), "{lines:?}");
+    assert!(thai_text::segment_words("เด็ก ๆ ชอบ").iter().all(|w| *w != "ๆ"));
+    assert!(!thai_text::to_fts_text("เด็ก ๆ ชอบ").split(' ').any(|w| w == "ๆ"));
+}
