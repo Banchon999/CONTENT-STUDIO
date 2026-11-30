@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contracts://common/ticks/1.0",
+  "title": "TicksValue",
+  "description": "Time in flicks (1/705,600,000 s).",
+  "type": "integer",
+  "format": "int64"
+}

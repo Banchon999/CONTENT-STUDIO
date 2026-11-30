@@ -1,0 +1,7 @@
+.superpowers/
+target/
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+dist/

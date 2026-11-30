@@ -1,0 +1,12 @@
+{
+  "name": "ai-content-studio",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "codegen": "node scripts/codegen.mjs",
+    "lint:schemas": "node scripts/lint-schemas.mjs packages/contracts/schemas"
+  },
+  "devDependencies": {
+    "json-schema-to-typescript": "15.0.4"
+  }
+}

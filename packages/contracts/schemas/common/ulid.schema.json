@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contracts://common/ulid/1.0",
+  "title": "Ulid",
+  "description": "Crockford base32 ULID (26 chars).",
+  "type": "string",
+  "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+}

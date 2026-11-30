@@ -1,0 +1,7 @@
+[
+  { "op": "insert_clip", "clip_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1A1", "track_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1B1", "asset_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1C1", "start": 0, "source_in": 0, "source_out": 705600000, "scene_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1D1" },
+  { "op": "trim_clip", "clip_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1A1", "in_ticks": 29400000, "out_ticks": 705600000 },
+  { "op": "split_clip", "clip_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1A1", "at": 352800000, "new_clip_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1A2" },
+  { "op": "move_clip", "clip_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1A2", "track_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1B1", "start": 1411200000 },
+  { "op": "remove_clip", "clip_id": "01JDQ8Z3K4M5N6P7Q8R9S0T1A2" }
+]

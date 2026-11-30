@@ -1,0 +1,1 @@
+{ "title": "Bad", "type": "object", "additionalProperties": true, "properties": { "x": { "type": "object", "properties": {} } } }

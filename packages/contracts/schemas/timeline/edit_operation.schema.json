@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contracts://timeline/edit_operation/1.0",
+  "title": "EditOp",
+  "oneOf": [
+    { "$ref": "#/$defs/InsertClipOp" },
+    { "$ref": "#/$defs/TrimClipOp" },
+    { "$ref": "#/$defs/SplitClipOp" },
+    { "$ref": "#/$defs/MoveClipOp" },
+    { "$ref": "#/$defs/RemoveClipOp" }
+  ],
+  "$defs": {
+    "InsertClipOp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "clip_id", "track_id", "asset_id", "start", "source_in", "source_out"],
+      "properties": {
+        "op": { "type": "string", "const": "insert_clip" },
+        "clip_id": { "$ref": "../common/ulid.schema.json" },
+        "track_id": { "$ref": "../common/ulid.schema.json" },
+        "asset_id": { "$ref": "../common/ulid.schema.json" },
+        "start": { "$ref": "../common/ticks.schema.json" },
+        "source_in": { "$ref": "../common/ticks.schema.json" },
+        "source_out": { "$ref": "../common/ticks.schema.json" },
+        "scene_id": { "oneOf": [{ "$ref": "../common/ulid.schema.json" }, { "type": "null" }] }
+      }
+    },
+    "TrimClipOp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "clip_id", "in_ticks", "out_ticks"],
+      "properties": {
+        "op": { "type": "string", "const": "trim_clip" },
+        "clip_id": { "$ref": "../common/ulid.schema.json" },
+        "in_ticks": { "$ref": "../common/ticks.schema.json" },
+        "out_ticks": { "$ref": "../common/ticks.schema.json" }
+      }
+    },
+    "SplitClipOp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "clip_id", "at", "new_clip_id"],
+      "properties": {
+        "op": { "type": "string", "const": "split_clip" },
+        "clip_id": { "$ref": "../common/ulid.schema.json" },
+        "at": { "$ref": "../common/ticks.schema.json" },
+        "new_clip_id": { "$ref": "../common/ulid.schema.json" }
+      }
+    },
+    "MoveClipOp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "clip_id", "track_id", "start"],
+      "properties": {
+        "op": { "type": "string", "const": "move_clip" },
+        "clip_id": { "$ref": "../common/ulid.schema.json" },
+        "track_id": { "$ref": "../common/ulid.schema.json" },
+        "start": { "$ref": "../common/ticks.schema.json" }
+      }
+    },
+    "RemoveClipOp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "clip_id"],
+      "properties": {
+        "op": { "type": "string", "const": "remove_clip" },
+        "clip_id": { "$ref": "../common/ulid.schema.json" }
+      }
+    }
+  }
+}

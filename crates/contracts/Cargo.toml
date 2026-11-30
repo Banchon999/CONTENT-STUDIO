@@ -1,0 +1,11 @@
+[package]
+name = "contracts"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+regress = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
