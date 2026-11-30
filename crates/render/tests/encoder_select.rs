@@ -42,7 +42,8 @@ fn filter_paths_are_escaped_for_filtergraphs() {
 fn escaped_subtitle_path_with_colon_quote_and_thai_renders_in_real_ffmpeg() {
     let ffmpeg = locate_ffmpeg().expect("ffmpeg");
     let dir = tempfile::tempdir().unwrap();
-    let sub_dir = dir.path().join("a:b ฉาก's");
+    // ':' is illegal in Windows names; there the drive letter (C:\) exercises the colon escape instead.
+    let sub_dir = dir.path().join(if cfg!(windows) { "ฉาก's ทดสอบ" } else { "a:b ฉาก's" });
     std::fs::create_dir_all(&sub_dir).unwrap();
     let ass = sub_dir.join("ซับ.ass");
     std::fs::write(&ass, "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, Alignment\nStyle: Default,Sans,24,&H00FFFFFF,2\n\n[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,สวัสดี\n").unwrap();
