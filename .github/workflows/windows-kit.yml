@@ -53,7 +53,8 @@ jobs:
           7z x ffmpeg.7z -offx -y | Out-Null
           New-Item -ItemType Directory "$k/ffmpeg/bin" | Out-Null
           Copy-Item (Get-ChildItem ffx -Recurse -Filter ffmpeg.exe).FullName, (Get-ChildItem ffx -Recurse -Filter ffprobe.exe).FullName "$k/ffmpeg/bin/"
-          Copy-Item (Get-ChildItem ffx -Recurse -Filter LICENSE.txt | Select-Object -First 1).FullName "$k/ffmpeg/LICENSE.txt"
+          $lic = Get-ChildItem ffx -Recurse -File | Where-Object { $_.Name -like "LICENSE*" } | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName "$k/ffmpeg/LICENSE.txt" }
           Invoke-WebRequest https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip -OutFile uv.zip
           Expand-Archive uv.zip uvx
           Copy-Item (Get-ChildItem uvx -Recurse -Filter uv.exe).FullName "$k/tools/"
