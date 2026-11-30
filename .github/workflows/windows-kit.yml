@@ -48,8 +48,9 @@ jobs:
           foreach ($d in "tts-bakeoff","stt-bench","preview-common","mcp-probe") { Copy-Item "spikes/$d" "$k/spikes/" -Recurse }
           Remove-Item "$k/spikes/tts-bakeoff/out" -Recurse -ErrorAction SilentlyContinue
           Copy-Item spikes/preview-a-webcodecs/dist "$k/preview-a" -Recurse
-          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-gpl-7.1.zip -OutFile ffmpeg.zip
-          Expand-Archive ffmpeg.zip ffx
+          # FFmpeg "release full" (GPL, libass, NVENC/QSV/AMF) — same build setup-ffmpeg uses in CI
+          Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full.7z -OutFile ffmpeg.7z
+          7z x ffmpeg.7z -offx -y | Out-Null
           New-Item -ItemType Directory "$k/ffmpeg/bin" | Out-Null
           Copy-Item (Get-ChildItem ffx -Recurse -Filter ffmpeg.exe).FullName, (Get-ChildItem ffx -Recurse -Filter ffprobe.exe).FullName "$k/ffmpeg/bin/"
           Copy-Item (Get-ChildItem ffx -Recurse -Filter LICENSE.txt | Select-Object -First 1).FullName "$k/ffmpeg/LICENSE.txt"
