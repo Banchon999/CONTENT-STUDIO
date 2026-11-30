@@ -1,8 +1,8 @@
 # AI Content Studio
-## Technical Architecture v2.4
+## Technical Architecture v2.5
 
 **Document Type:** Software Architecture Specification
-**Version:** 2.4 (revised from v2.3)
+**Version:** 2.5 (revised from v2.4)
 **Target Platform:** Windows 10/11 x64 Desktop
 **Usage:** Personal (ผู้ใช้คนเดียว, ไม่แจกจ่าย/ไม่ขาย)
 **Architecture:** Local-first, Modular, AI-native
@@ -12,6 +12,13 @@
 ---
 
 # 0. Change Log
+
+## 0.0 v2.4 → v2.5
+
+| # | การเปลี่ยนแปลง | เหตุผล |
+|---|---|---|
+| G1 | **ยกเลิก Timeline Interchange** (OTIO / FCPXML / EDL) — ตัดต่อจบในแอปนี้ทั้งหมด เหลือเฉพาะการส่งออกซับไตเติล SRT/VTT | ผู้ใช้แก้คำตอบ: ไม่ใช้โปรแกรมตัดต่ออื่น |
+| G2 | เปลี่ยนจาก "งบรายเดือน" เป็น **Cost Policy แบบแจ้งเตือน** (`warn_only` เป็นค่าเริ่มต้น) และเพิ่มการจัดการเมื่อเครดิตหมด | ผู้ใช้ต้องการให้เตือนเมื่อเครดิตหมดแทนการตั้งเพดาน |
 
 ## 0.1 v2.3 → v2.4
 
@@ -124,7 +131,7 @@ Feature ที่ไม่ช่วย Use Case A/B ให้เลื่อน�
 - ไม่แจกจ่าย/ขายใน v1 (ใช้ส่วนตัว) — ถ้าเปลี่ยนใจภายหลังต้องทบทวน License และ Code Signing (ADR-020/021)
 - ไม่มี Auto-publish ไปยังแพลตฟอร์ม Social ใน v1
 
-สำหรับงานตัดต่อขั้นสูง ให้รองรับ **Export Timeline** ไปยัง NLE อื่นผ่านรูปแบบมาตรฐาน (OpenTimelineIO / FCPXML / EDL) แทนการสร้างเองทั้งหมด
+งานตัดต่อจบในแอปนี้ทั้งหมด **ไม่มีการส่ง Timeline ไปหรือรับ Timeline มาจากโปรแกรมตัดต่ออื่น** (OTIO / FCPXML / EDL อยู่นอกขอบเขต)
 
 ## 1.3 Core Principles
 
@@ -303,7 +310,7 @@ AI CONTENT STUDIO
 | Thai Word Segmentation | ICU segmenter (Rust) | ใช้ทั้ง Search และตัดบรรทัดซับ |
 | Skills | SKILL.md (Agent Skills format) + Studio extension | ดู §4.19 |
 | Preview | **ต้องตัดสินใจใน ADR (M0 Spike)** | ดู §4.4 |
-| Timeline Interchange | OpenTimelineIO (export/import) | |
+| Subtitle Export | SRT / VTT | สำหรับอัปโหลดคำบรรยายแยกไปยังแพลตฟอร์ม |
 | Desktop Integration | MCP (STDIO via Bridge, Streamable HTTP optional) | |
 | Task Queue | SQLite Durable Queue (Rust-owned) | |
 | File Watching | `notify` crate (ReadDirectoryChangesW) | |
@@ -572,20 +579,13 @@ AI ห้ามแก้ Timeline โดยตรง ต้องส่ง Propo
   แต่ละ Preset เก็บ Resolution, FPS, Codec/Bitrate, Loudness Target, ความยาวสูงสุด และ Safe Zone พร้อมวันที่อัปเดตข้อมูล
 - **Batch Export:** สั่ง Export ทุกแพลตฟอร์มในครั้งเดียว ถ้า Preset หลายตัวมี Spec ตรงกัน Render ครั้งเดียวแล้วใช้ไฟล์ซ้ำ และเตือนเมื่อความยาวเกินข้อจำกัดของแพลตฟอร์ม
 
-### 4.5.1 Timeline Interchange (Export ไปโปรแกรมตัดต่ออื่น)
+### 4.5.1 Sidecar Export (ส่งออกประกอบวิดีโอ)
 
-- **รูปแบบ:** OpenTimelineIO (`.otio`) เป็นหลัก, FCPXML และ EDL (พื้นฐานที่สุด) เป็นทางเลือก — เลือกตามโปรแกรมปลายทาง และต้องทดสอบกับโปรแกรมจริง
-- **ส่งออกได้ตรง:** Clips, Tracks, In/Out, ตำแหน่งบน Timeline, Markers (ใช้บอกขอบ Scene), ระดับเสียงพื้นฐาน
-- **มักแปลงไม่ครบ:** Effects, Transitions บางแบบ, Keyframes, สไตล์ซับไตเติลและข้อความ, Speed Ramp
-- **วิธีชดเชย:**
-  - ซับไตเติล → ส่งออกเป็น **SRT** (หรือ ASS ถ้าต้องการสไตล์) แยกไฟล์
-  - ข้อความหรือซับแบบไฮไลต์คำ → เลือก Render เป็นวิดีโอพื้นหลังโปร่งใส (เช่น ProRes 4444 ที่มี Alpha) แล้ววางเป็น Track บนสุด หน้าตาจะเหมือนในแอปทุกประการ
-  - เสียง → ส่งออก **Stems** แยก (เสียงพากย์ / เพลง / Sound Effect)
-  - สร้าง **Export Report** บอกว่าส่วนไหนแปลงไม่ได้
-- **Export Package:** โฟลเดอร์ที่มีไฟล์ Timeline + Media ที่ใช้ (Original หรือ Proxy ตามเลือก) + SRT + Stems เพื่อให้ Relink ในโปรแกรมปลายทางได้ง่าย
-- Time Model แบบ Integer/Rational (§4.3) ช่วยให้แปลงเป็น Frame ของปลายทางได้โดยไม่เพี้ยน
-- Export แยกตาม Output Variant (9:16 และ 16:9)
-- การ Import กลับ (Round-trip) ไม่อยู่ใน v1
+> v2.5: ยกเลิกการส่ง Timeline ไปโปรแกรมตัดต่ออื่น เหลือเฉพาะไฟล์ประกอบที่ใช้ตอนอัปโหลด
+
+- **ซับไตเติล SRT / VTT** แยกไฟล์ ต่อ Output Variant — ใช้อัปโหลดเป็นคำบรรยายของแพลตฟอร์ม (เช่น YouTube) นอกเหนือจากซับที่ฝังในวิดีโอ
+- **Audio-only Export** (เสียงพากย์อย่างเดียว / Mix ทั้งหมด) สำหรับใช้ซ้ำ
+- **Thumbnail / Cover Frame** เลือก Frame จาก Timeline แล้ว Export เป็นภาพตามขนาดของแต่ละแพลตฟอร์ม
 - **Safe Zone Overlay** ใน Preview แสดงพื้นที่ที่ UI ของแต่ละแพลตฟอร์มบัง
 - **Subtitle Styles:** ไฮไลต์ทีละคำ (Karaoke) จาก Word Timing, ตัดบรรทัดภาษาไทยด้วย Word Segmentation (ห้ามตัดกลางคำ), จำกัดตัวอักษรต่อบรรทัด
 - **Audio:** Loudness Normalization (ตั้งค่าเป้าหมายได้ เช่น -14 LUFS), Ducking เพลงประกอบเมื่อมีเสียงพากย์
@@ -625,7 +625,11 @@ Provider
 - Multiple Providers, Model Selection
 - Routing: Manual / Automatic / Fallback
 - Health Checks, Token Usage, Cost Tracking, Latency Tracking
-- **Budget Limits:** Hard cap ต่อ Request / Workflow Run / วัน / เดือน — เมื่อชนเพดานต้องหยุดและขออนุมัติ
+- **Cost Policy ต่อ Provider** (ตั้งได้):
+  - `warn_only` — **ค่าเริ่มต้น:** ไม่ตั้งเพดาน ใช้จนเครดิตหมดแล้วแจ้งเตือน (ดู "เมื่อเครดิตหมด" ใน §4.15.1 ซึ่งใช้กับทุก Provider)
+  - `hard_cap` — หยุดเมื่อถึงเพดานที่ผู้ใช้ตั้งเอง (ต่อวัน / เดือน / Workflow Run)
+  - `none`
+- **กันค่าใช้จ่ายพุ่งจาก Agent วนลูป:** ยังคงมี Max Iterations และ Token Budget ต่อ Agent Run เสมอ (เป็นกลไกความปลอดภัย ไม่ใช่งบรายเดือน)
 - Price Table มี Version และวันที่อัปเดต; ค่าใช้จ่ายที่แสดงเป็น "ประมาณการ" จนกว่าจะได้ Usage จริงจาก Provider
 - **Data Egress Policy ต่อ Provider:** ผู้ใช้กำหนดได้ว่า Provider ใดรับข้อมูลระดับใด (ดู §13.5)
 - ห้ามเปลี่ยน Model โดยเงียบ ๆ ต้องแจ้งผู้ใช้เมื่อใช้ Fallback และบันทึกลง Job
@@ -747,6 +751,19 @@ Asset Manager (+ Provenance)
 | iApp Technology (เสียง Kaitom, Cee) | ไทย | รองรับประโยคไทยปนอังกฤษ, ใช้ API Key, คิดเป็นเครดิตต่อจำนวนตัวอักษร |
 | VAJA (NECTEC ผ่าน AI for Thai) | ไทย (หน่วยงานรัฐ) | เอนจิน TTS ไทย/อังกฤษของ NECTEC ให้บริการผ่านแพลตฟอร์ม AI for Thai |
 | Paxa Labs | ไทย | เสียงพูดไทย/อังกฤษ/จีนปนกันในประโยคเดียวได้ |
+
+**เมื่อเครดิตหมด (Credit Exhaustion)** — ใช้กับ Provider ที่เสียเงินทุกราย (TTS, LLM, Image, Video):
+
+- Adapter ต้องแยก Error "เครดิต/โควตาหมด" (เช่น HTTP 402, 429 ที่เป็น Quota หรือ Error Code เฉพาะของ Provider) ออกจาก Error ชั่วคราว และ **ห้าม Retry วนซ้ำ** เมื่อเครดิตหมด
+- เมื่อเกิดขึ้น: หยุด Job ของ Provider นั้น (สถานะ `waiting_user`) แล้วแจ้งเตือนชัดเจน (Toast + Badge ใน Job Monitor + Windows Notification) บอกว่า Provider ไหนหมด และงานไหนค้างอยู่
+- ตัวเลือกให้ผู้ใช้:
+  1. เติมเครดิตแล้วกด **"ทำต่อ"**
+  2. เปลี่ยนไปใช้ Provider อื่น (ตามกฎห้ามสลับเสียงแบบเงียบ)
+  3. กลับไปใช้ Edge TTS
+  4. ยกเลิก
+- งานที่สร้างสำเร็จแล้วไม่หาย ทำต่อเฉพาะส่วนที่เหลือ (เช่น ฉากที่ยังไม่มีเสียง)
+- ถ้า Provider มี API ดูยอดคงเหลือ: แสดงเครดิตคงเหลือใน Settings และเตือนล่วงหน้าเมื่อต่ำกว่าเกณฑ์ (ค่าเริ่มต้น 10%, ปรับได้)
+- ก่อนเริ่ม Workflow แสดง **ประมาณการค่าใช้จ่าย** (เช่น จำนวนตัวอักษร × ราคา) ให้รู้ล่วงหน้า แต่ไม่บล็อกการทำงาน
 
 ใน M0 ให้ทำ **TTS Bake-off:** ใช้สคริปต์ทดสอบชุดเดียวกัน (มีตัวเลข, คำภาษาอังกฤษ, ชื่อเฉพาะ, ประโยคยาว) แล้วให้คะแนนความถูกต้องของวรรณยุกต์, ความเป็นธรรมชาติ, Word Timing และราคา
 
@@ -1317,7 +1334,7 @@ Approval (User) ──► Visual Direction ──► parallel ┬─► TTS
 - Failure Recovery: Resume จาก Step ที่ล้มเหลวโดยไม่รัน Step ที่สำเร็จแล้วซ้ำ
 - **Versioned Workflow Definitions:** Run ที่เริ่มแล้วผูกกับ Version เดิมเสมอ (Pin)
 - Workflow Cancellation
-- Budget ต่อ Workflow Run (รวมทุก Step)
+- ประมาณการค่าใช้จ่ายต่อ Workflow Run และ Budget แบบ Optional (ตาม Cost Policy)
 - Templates สำเร็จรูปสำหรับ Use Case หลัก
 
 ---
@@ -1502,7 +1519,7 @@ Garbage Collection ต้องตรวจ: Active Project References, Workflow
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
-│ Top Bar / Workspace / Project Tabs / Budget Indicator    │
+│ Top Bar / Workspace / Project Tabs / Credit & Cost Badge │
 ├──────────┬──────────────────────────────┬────────────────┤
 │ Sidebar  │  Main Workspace              │ AI Panel       │
 │          │                              │                │
@@ -1676,7 +1693,6 @@ ai-content-studio/
 - whisper ภาษาไทยบนทั้ง 2 เครื่อง: ความแม่นยำ Word Timing และความเร็ว
 - Project Pack / Unpack ระหว่าง 2 เครื่อง + ตรวจจับงานที่แก้คนละทาง
 - TTS Bake-off เสียงไทย: Edge TTS เทียบกับตัวสำรอง (§4.15.1)
-- Export OTIO / FCPXML แล้วเปิดในโปรแกรมตัดต่อปลายทางได้จริง
 - Capability Probe: Claude Code และ OpenCode + DeepSeek เรียก MCP Bridge ได้จริง
 
 Exit Criteria: มี ADR-001 ถึง ADR-006 ที่ตัดสินจากผล Spike พร้อมตัวเลข
@@ -1703,7 +1719,7 @@ Exit Criteria: สร้างคลิปสั้น 9:16 ความยา�
 
 ## M3 — AI Ecosystem
 
-Agent Runtime, Workflow Engine เต็มรูปแบบ (Branch/Parallel/Loop/Approval), Service Registry, MCP Gateway + Bridge (Read Tools + Proposals + Skill Tools), Context Packager, Result Validator, Budget/Egress Policy, Skill System เต็มรูปแบบ (Editor, Import, Skill Proposal), Workflow สำหรับคลิปแนวเล่าเรื่อง (Use Case B), Local ML Pack (optional), Output Variants 9:16 ↔ 16:9 + AI Reframe, Batch Export ทุกแพลตฟอร์ม, Timeline Interchange (OTIO / FCPXML / EDL + SRT + Stems)
+Agent Runtime, Workflow Engine เต็มรูปแบบ (Branch/Parallel/Loop/Approval), Service Registry, MCP Gateway + Bridge (Read Tools + Proposals + Skill Tools), Context Packager, Result Validator, Budget/Egress Policy, Skill System เต็มรูปแบบ (Editor, Import, Skill Proposal), Workflow สำหรับคลิปแนวเล่าเรื่อง (Use Case B), Local ML Pack (optional), Output Variants 9:16 ↔ 16:9 + AI Reframe, Batch Export ทุกแพลตฟอร์ม, Sidecar Export (SRT / VTT, Audio-only, Thumbnail)
 
 Exit Criteria: AI Desktop ภายนอกอ่าน Project และส่ง Edit Proposal ได้ผ่าน Permission; Workflow ที่ Crash ระหว่างทาง Resume ได้
 
@@ -1764,7 +1780,7 @@ Exit Criteria: ติดตั้งบน Windows สะอาด, อัปเ
 | ADR-024 | Scene Model, Word Timing & Output Variants |
 | ADR-025 | Hardware Profiles & Project Pack/Unpack ข้ามเครื่อง |
 | ADR-026 | TTS Provider Abstraction (Edge TTS หลัก, Azure สำรอง, Fallback, Cache) |
-| ADR-027 | Timeline Interchange (OTIO / FCPXML / EDL) |
+| ADR-027 | Cost Policy & Credit Exhaustion Handling |
 
 > ADR จาก v2.0 ที่ถูกรวม: Multi-Desktop AI Integration + Client Capability Registry + Manual/Automated Handoff → ADR-013; Cross-Client Task Handoff + Handoff Task Contract → ADR-014; Cross-Client Workflow Orchestration → ADR-010; Shared AI Workspace / Desktop Extension Packaging → ประเมินใน ADR-012/013
 
@@ -1848,11 +1864,11 @@ AI Content Studio จะถือว่าบรรลุเป้าหมา�
 | 10 | ชิปของเครื่องที่ไม่มี NVIDIA | Intel | §3.5 (Quick Sync), §15 |
 | 11 | วิธีย้ายงานระหว่าง 2 เครื่อง | อัปโหลด Google Drive ด้วยมือ | §3.5 Project Pack / Unpack, ADR-025 |
 | 12 | TTS แบบเสียเงินสำรอง | เจ้าดังที่มี API + เจ้าของไทย | §4.15.1 รายชื่อ + TTS Bake-off |
-| 13 | Export ไปโปรแกรมตัดต่ออื่น | ต้องการ | §4.5.1, M3, ADR-027 |
+| 13 | Export ไปโปรแกรมตัดต่ออื่น | **ไม่ต้องการ** (แก้คำตอบใน v2.5) — ตัดต่อจบในแอปนี้ | §1.2, §4.5.1 เหลือ Sidecar Export |
+| 14 | งบ TTS แบบเสียเงิน | ไม่ตั้งเพดาน เมื่อเครดิตหมดให้แจ้งเตือน | §4.8 Cost Policy, §4.15.1 Credit Exhaustion, ADR-027 |
 
 # Appendix B — Open Questions
 
-1. โปรแกรมตัดต่อปลายทางคือตัวไหน (เช่น DaVinci Resolve, Premiere Pro, CapCut) — กำหนดว่าต้องเน้น OTIO, FCPXML หรือ EDL
-2. งบต่อเดือนสำหรับ TTS แบบเสียเงิน (ใช้ตั้ง Budget Limit เริ่มต้น)
+ไม่มีคำถามค้าง — พร้อมเริ่ม M0
 
-**END OF TECHNICAL ARCHITECTURE v2.4**
+**END OF TECHNICAL ARCHITECTURE v2.5**
