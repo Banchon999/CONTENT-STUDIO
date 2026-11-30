@@ -1,0 +1,1453 @@
+# AI Content Studio
+## Technical Architecture v2.1
+
+**Document Type:** Software Architecture Specification
+**Version:** 2.1 (revised from v2.0)
+**Target Platform:** Windows 10/11 x64 Desktop
+**Architecture:** Local-first, Modular, AI-native
+**AI Desktop Integration:** Level 2 — Task Handoff
+**Status:** Architecture Baseline — Draft for Review
+
+---
+
+# 0. Change Log (v2.0 → v2.1)
+
+| # | การเปลี่ยนแปลง | เหตุผล |
+|---|---|---|
+| C1 | กำหนด **Data Ownership** ใหม่: Rust Core เป็น System of Record เพียงผู้เดียว, Python เป็น Stateless Worker ที่เป็นเจ้าของได้เฉพาะ Derived Index | v2.0 ขัดกันเอง: §3.1 บอก Rust เป็นเจ้าของ DB แต่ Queue/Memory/Handoff อยู่ใน Python |
+| C2 | แยก Database เป็น `app.db` (Global) + `project.db` (ต่อ Project) | Project ต้องพกพา, Backup, Snapshot และแยกความเสียหายได้ |
+| C3 | เพิ่ม **Preview Engine** และ **Timeline Time Model** (Integer Ticks) | v2.0 ไม่มีสถาปัตยกรรม Preview แบบ Real-time และไม่ได้กำหนดหน่วยเวลา |
+| C4 | เพิ่ม **MCP Bridge** process สำหรับ STDIO | STDIO MCP Server ถูก Client spawn เอง ไม่ใช่ Studio — ต้องมีตัวเชื่อมกลับเข้า Studio |
+| C5 | อธิบาย Handoff ตามความจริงว่า MCP เป็น **Pull-based** | Studio ไม่สามารถ "สั่ง" AI Desktop ให้เริ่มงานเองได้ ต้องมีผู้ใช้เป็นผู้กระตุ้น |
+| C6 | แก้ Handoff Contract: เพิ่ม `context_snapshot_id`, `base_revision`, `attempt`, `permission_scope`, `budget`; แก้ `status` ให้ตรงกับ State Machine | Rule 6 ของ v2.0 บังคับ Context Snapshot/Revision แต่ตัวอย่าง Contract ไม่มี |
+| C7 | เอา `handoff.complete_task` ออกจาก Client Tools | ขัดกับ Rule 7 — Client ห้ามปิดงานเอง ต้องผ่าน Validation ของ Studio |
+| C8 | Workflow เป็น DAG + **Bounded Loop Node** | Review Loop ใน v2.0 เป็น Cycle ซึ่งขัดกับคำว่า DAG |
+| C9 | รวม State Model เป็น 3 ชั้น: Workflow Run / Step / Job พร้อม Transition Table | v2.0 มี State 3 ชุดที่ไม่ตรงกันและไม่มี Mapping |
+| C10 | Handoff ไม่ใช้ Worker Pool | การรอคนไม่ใช่งานที่ต้องใช้ Worker |
+| C11 | เพิ่มการรองรับ **ภาษาไทย** (Full-text Search, Subtitle Rendering) | FTS5 tokenizer ปกติตัดคำไทยไม่ได้ |
+| C12 | เพิ่ม Security: Prompt Injection, Data Egress Policy, Local API Hardening, WASM Plugin Sandbox | v2.0 ระบุหลักการแต่ยังไม่มีกลไก |
+| C13 | เพิ่ม Distribution: Code Signing, Auto-update, Python Runtime Packaging, FFmpeg Licensing | ยังไม่มีใน v2.0 แต่จำเป็นต่อการส่งมอบบน Windows |
+| C14 | Contract: Single Source of Truth (JSON Schema) + Code Generation | v2.0 มี Contract กระจาย 4 ที่ (`crates/contracts`, `shared-types`, `schemas`, `handoff-schemas`) |
+| C15 | ปรับ Roadmap: เพิ่ม **M0 Technical Spikes** และ Vertical Slice ก่อนสร้าง NLE เต็มรูปแบบ | ความเสี่ยงสูงสุดอยู่ที่ Preview/Timeline และการพิสูจน์คุณค่า AI ช้าเกินไป |
+| C16 | จัดลำดับ ADR ใหม่ รวม ADR ที่ซ้ำ และเพิ่ม ADR ที่ขาด | 22 ADR มีหลายฉบับทับซ้อนกัน |
+| C17 | ย้าย Claude Code Multi-Agent Development ไปเป็นเอกสารแยก | เป็น Development Process ไม่ใช่ Product Architecture |
+
+---
+
+# 1. Product Vision
+
+AI Content Studio คือ Desktop Application สำหรับสร้างและจัดการคอนเทนต์โดยมี AI เป็นแกนกลางของระบบ
+
+เป้าหมายไม่ใช่แค่สร้างโปรแกรมตัดต่อวิดีโอที่มี AI ช่วย แต่เป็นแพลตฟอร์มที่รวมเครื่องมือสร้างคอนเทนต์ ระบบ AI หลายค่าย ระบบ Multi-Agent ระบบจัดการความรู้ และระบบส่งต่องานระหว่าง AI Desktop เข้าไว้ใน Workspace เดียว
+
+ผู้ใช้สามารถ:
+
+- ตัดต่อวิดีโอและจัดการ Timeline
+- ใช้ AI หลาย Provider และเปลี่ยนโมเดลได้
+- ให้ AI หลายตัวทำงานร่วมกันผ่าน Workflow
+- เชื่อมต่อ AI Desktop Client ที่รองรับ (เช่น Claude Desktop, ChatGPT Desktop/Codex, Gemini) ตามความสามารถที่ตรวจสอบแล้ว
+- ส่งงานจาก AI ตัวหนึ่งไปยังอีกตัวหนึ่ง
+- ใช้ AI Services จากผู้ให้บริการภายนอก
+- จัดการ Asset ระดับ Global และ Project
+- เชื่อมต่อ Obsidian Vault ที่มีอยู่
+- ใช้ Internal Knowledge Base
+- จัดเก็บ Memory ระยะยาวสำหรับ AI
+- เปิดและจัดการหลายโปรเจกต์พร้อมกัน
+
+## 1.1 Primary Use Case (ใช้กำหนดลำดับความสำคัญ)
+
+> **[ต้องยืนยันโดย Product Owner]** ตัวอย่างที่เสนอ:
+> "Creator 1 คนผลิตวิดีโอที่ AI ช่วยสร้างเป็นหลัก: ไอเดีย → วิจัย → สคริปต์ → เสียงพากย์ (TTS) → ภาพ/วิดีโอประกอบ → ประกอบ Timeline → ซับไตเติล → Export"
+
+ทุก Feature ต้องตอบได้ว่าช่วย Use Case นี้อย่างไร Feature ที่ไม่ช่วยให้เลื่อนไปหลัง M4
+
+## 1.2 Non-Goals (สำหรับ v1.0)
+
+- ไม่แข่งกับ NLE ระดับมืออาชีพ (Premiere, DaVinci Resolve) ในด้าน Color Grading, Multi-cam, Node Compositing
+- ไม่รองรับ macOS/Linux (แต่ห้ามออกแบบที่ปิดทางไว้โดยไม่จำเป็น)
+- ไม่มี Cloud Sync / Multi-user Collaboration แบบ Real-time
+- ไม่เปิด Public Network Service ใด ๆ
+
+สำหรับงานตัดต่อขั้นสูง ให้รองรับ **Export Timeline** ไปยัง NLE อื่นผ่านรูปแบบมาตรฐาน (OpenTimelineIO / FCPXML / EDL) แทนการสร้างเองทั้งหมด
+
+## 1.3 Core Principles
+
+1. **Local-first:** ข้อมูลและโปรเจกต์หลักอยู่ในเครื่องผู้ใช้
+2. **Modular:** ทุกโมดูลแยกความรับผิดชอบชัดเจน
+3. **Provider-independent:** ไม่ผูกกับ AI Provider รายใดรายหนึ่ง
+4. **Desktop-independent:** ไม่ผูกกับ AI Desktop รายใดรายหนึ่ง
+5. **Contract-driven:** ทุกโมดูลสื่อสารผ่าน Contract ที่กำหนดไว้ (Single Source of Truth)
+6. **Single Writer:** ข้อมูลแต่ละชิ้นมีเจ้าของเพียงหนึ่งเดียว
+7. **Human-controlled:** ผู้ใช้มีอำนาจอนุมัติการดำเนินการสำคัญ
+8. **Recoverable:** งานต้องกู้คืนได้เมื่อโปรแกรมหรือเครื่องหยุดทำงาน
+9. **Observable:** ทุก Workflow ต้องตรวจสอบสถานะและประวัติได้ พร้อม Correlation ID
+10. **Extensible:** เพิ่ม Service, Provider, Client และ Plugin ได้
+11. **Performance-first:** UI ต้องไม่ถูกบล็อกด้วยงาน AI หรือ Media Processing
+12. **Honest State:** ห้ามแสดงสถานะ (Connected, Completed, Synced) ที่ยังไม่ได้ตรวจสอบจริง
+
+---
+
+# 2. System Architecture
+
+## 2.1 Logical Architecture
+
+```text
+AI CONTENT STUDIO
+│
+├── Desktop Frontend (React, WebView2)
+│   ├── Workspace / Project Tabs
+│   ├── Video Editor + Timeline UI
+│   ├── Preview Viewer
+│   ├── Asset Browser
+│   ├── AI Assistant Panel
+│   ├── Collaboration Center (Task Board, Handoff Inbox)
+│   ├── Workflow Builder
+│   └── Job Monitor
+│
+├── Rust Core (Tauri process) — System of Record
+│   ├── Workspace Manager
+│   ├── Project Manager
+│   ├── Editing Engine (Timeline Model, Edit Proposals)
+│   ├── Preview Engine
+│   ├── Render Engine (FFmpeg orchestration)
+│   ├── Asset Manager
+│   ├── Job Queue (Durable)
+│   ├── Workflow Engine (state + scheduling)
+│   ├── Handoff Manager (lifecycle + persistence)
+│   ├── Desktop Integration Hub (client registry, capabilities)
+│   ├── Permission & Policy Engine
+│   ├── MCP Gateway (Streamable HTTP, optional) + Bridge Endpoint
+│   ├── Secrets Manager (Windows Credential Manager)
+│   ├── File System Gateway + File Watcher
+│   ├── Event Bus
+│   └── Audit Log
+│
+├── Python AI Worker (sidecar, lazy start) — Stateless Compute
+│   ├── AI Provider Hub (adapters, routing, cost)
+│   ├── Agent Runtime (agent loop, tool calls)
+│   ├── Context Packager
+│   ├── Result Validator (content-level)
+│   ├── Memory / Knowledge Indexer + Retriever
+│   ├── Service Adapters (TTS, STT, Image, Video ...)
+│   └── Local ML (optional: STT, Embeddings, Thai tokenization)
+│
+├── MCP Bridge (acs-mcp.exe) — spawned by AI Desktop Clients via STDIO
+│
+├── Storage
+│   ├── app.db (Global)
+│   ├── Project Packages (*.acsproj/ → project.db + assets + snapshots)
+│   ├── Global Asset Library
+│   ├── Derived Indexes (knowledge-index.db, thumbnails, proxies) — rebuildable
+│   ├── Obsidian Vaults (external, user-owned)
+│   └── Windows Credential Manager (secrets)
+│
+└── External
+    ├── AI Providers (LLM, Image, Video, TTS, STT, Embedding)
+    ├── External Services / Plugins
+    └── AI Desktop Clients
+```
+
+## 2.2 Process Architecture
+
+```text
+┌──────────────────────────────────────────────────────────┐
+│ Tauri Process (Rust Core)                                │
+│   WebView2 (React UI) ◄── Tauri IPC (commands/events) ──►│
+│                                                          │
+│   app.db / project.db  (Rust = only writer)              │
+└───────▲──────────────────────▲───────────────▲───────────┘
+        │ Named Pipe + token   │ Named Pipe    │ spawn/monitor
+        │ (lease jobs,         │ + per-client  │
+        │  read data,          │   token       │
+        │  submit results)     │               ▼
+┌───────┴────────────┐ ┌───────┴─────────┐ ┌──────────────────┐
+│ Python AI Worker   │ │ MCP Bridge      │ │ FFmpeg / FFprobe │
+│ (sidecar)          │ │ (acs-mcp.exe)   │ │ (child processes)│
+└────────────────────┘ └───────▲─────────┘ └──────────────────┘
+                               │ STDIO (MCP)
+                       ┌───────┴─────────┐
+                       │ AI Desktop      │
+                       │ Client          │
+                       └─────────────────┘
+```
+
+## 2.3 Architecture Boundaries
+
+### Desktop Frontend
+
+รับผิดชอบ UI, User Interaction, Project Navigation, Timeline Interaction และแสดงสถานะงาน
+
+- ห้ามเข้าถึง Database หรือ File System โดยตรง ต้องผ่าน Tauri Commands ของ Rust Core
+- Frontend ถือ UI State (Zustand) และ Cache ของ Server State (TanStack Query) เท่านั้น ไม่ใช่ Source of Truth
+
+### Rust Core — System of Record
+
+เป็นเจ้าของข้อมูลถาวรทั้งหมด (Database, Project Files, Assets, Queue, Workflow State, Handoff State, Audit Log) และงานที่ต้องการความเร็ว/ความถูกต้อง เช่น Timeline Operations, Preview, Rendering
+
+### Python AI Worker — Stateless Compute
+
+รับผิดชอบ AI Provider Integration, Agent Loop, Context Packaging, Retrieval และ External Service Adapters
+
+- **ห้ามเขียน `app.db` หรือ `project.db`** ทุกการเปลี่ยนแปลงต้องส่งผ่าน Rust Core API
+- เป็นเจ้าของได้เฉพาะ **Derived Data ที่สร้างใหม่ได้** เช่น `knowledge-index.db` (FTS/Vector Index), Model Cache
+- ทำงานแบบ Worker: Lease Job จาก Rust Queue → ทำงาน → ส่งผล → Ack
+- ถ้า Python Process ตาย Rust Core ต้อง Restart และ Job ที่ Lease ค้างต้องหมดอายุแล้วกลับเข้า Queue
+
+### MCP Gateway + MCP Bridge
+
+- **STDIO:** AI Desktop Client จะ spawn `acs-mcp.exe` เอง Bridge ทำหน้าที่แปล MCP ↔ Rust Core ผ่าน Named Pipe
+  - ถ้า Studio ไม่ได้เปิดอยู่ Bridge ต้องตอบ Error ที่อ่านเข้าใจได้ (เช่น "AI Content Studio is not running") และ **ไม่** เปิด Studio เองโดยค่าเริ่มต้น
+  - Bridge ยืนยันตัวตนด้วย Per-client Token ที่สร้างตอนผู้ใช้ "Register Client" ใน Studio
+- **Streamable HTTP:** ปิดเป็นค่าเริ่มต้น เปิดได้เฉพาะ `127.0.0.1` พร้อม Token และการตรวจ `Origin` Header (ป้องกัน DNS Rebinding)
+
+### Desktop Integration Hub
+
+จัดการ Client Registration, Capability Registry (จากผลทดสอบจริง), Client Health และ Task Routing
+
+## 2.4 Data Ownership Matrix
+
+| Data | Owner (Writer) | Storage | Readers |
+|---|---|---|---|
+| Workspaces, Settings, UI Session | Rust Core | app.db | Frontend |
+| Provider/Model Config, Usage, Cost | Rust Core | app.db | Python (read), Frontend |
+| Desktop Clients, Capabilities | Rust Core | app.db | Frontend |
+| Global Asset Index | Rust Core | app.db | All (via API) |
+| Project Metadata, Timeline, Edit Ops | Rust Core | project.db | All (via API) |
+| Project Asset References, Snapshots | Rust Core | project.db | All (via API) |
+| Jobs, Workflow Runs, Handoff Tasks | Rust Core | project.db (project-scoped) / app.db (global) | All (via API) |
+| Memory Records (source of truth) | Rust Core | Markdown files + project.db/app.db metadata | Python |
+| Knowledge/Vector Index | Python Worker | knowledge-index.db (rebuildable) | Python |
+| Audit Log | Rust Core | app.db (append-only) | Frontend |
+| Secrets | Rust Core | Windows Credential Manager | Python (ผ่าน short-lived handle เท่านั้น) |
+
+กฎ: ถ้าข้อมูลใดไม่อยู่ในตารางนี้ ต้องเพิ่มก่อน Implement
+
+---
+
+# 3. Technology Stack
+
+| Layer | Technology | หมายเหตุ |
+|---|---|---|
+| Desktop Framework | Tauri 2 | WebView2 บน Windows |
+| Frontend | React + TypeScript | |
+| UI State | Zustand | |
+| Server State | TanStack Query (บน Tauri IPC) | |
+| Styling | Tailwind CSS | |
+| Core | Rust | |
+| AI Worker | Python 3.12+ (sidecar) | Packaging ดู §3.3 |
+| Rust ↔ Python | Named Pipe + JSON-RPC (หรือ gRPC) | ดู §3.1 |
+| Database | SQLite (WAL) — `app.db` + `project.db` | |
+| Full-text Search | SQLite FTS5 + Thai pre-segmentation | ดู §10.3 |
+| Vector Search | sqlite-vec (optional) | เก็บ embedding model version |
+| Media Processing | FFmpeg + FFprobe (sidecar binaries) | Licensing ดู §3.4 |
+| Preview | **ต้องตัดสินใจใน ADR (M0 Spike)** | ดู §4.4 |
+| Timeline Interchange | OpenTimelineIO (export/import) | |
+| Desktop Integration | MCP (STDIO via Bridge, Streamable HTTP optional) | |
+| Task Queue | SQLite Durable Queue (Rust-owned) | |
+| File Watching | `notify` crate (ReadDirectoryChangesW) | |
+| Contracts | JSON Schema (single source) + codegen | ดู §3.2 |
+| Plugin Runtime | WASM (Wasmtime / Extism) | ดู §12 |
+| Secrets | Windows Credential Manager | |
+| Logging / Tracing | Structured logs + trace/correlation IDs | |
+| Updates | Tauri Updater (signed) | |
+| Testing | cargo test, pytest, Vitest, Playwright (E2E) | |
+
+## 3.1 Runtime Communication
+
+- Rust ↔ Python ใช้ **Windows Named Pipe** ที่ตั้ง ACL ให้เฉพาะ User ปัจจุบัน (หลีกเลี่ยง TCP Loopback ซึ่ง Process อื่นในเครื่องเข้าถึงได้)
+- Token สร้างใหม่ทุกครั้งที่ Rust spawn Python และส่งผ่าน stdin/handle ไม่ใช่ Command-line Argument
+- ใช้ Versioned API Contracts; Python ต้องประกาศ `contract_version` ตอน Handshake หากไม่ตรงต้องปฏิเสธ
+- รองรับ Event Streaming (progress, token streaming)
+- Rust Core เป็น Supervisor: Health Check, Restart with Backoff, Kill on Exit
+
+## 3.2 Contract Single Source of Truth
+
+```text
+packages/contracts/  (JSON Schema, versioned)
+        │  codegen (CI-enforced)
+        ├──► Rust     (typify / schemars)
+        ├──► Python   (pydantic via datamodel-code-generator)
+        └──► TypeScript (json-schema-to-typescript)
+```
+
+- ห้ามเขียน Type ของ Contract ด้วยมือในภาษาใดภาษาหนึ่ง
+- CI ต้อง Fail หาก Generated Code ไม่ตรงกับ Schema
+- ห้ามใช้ `any` / `additionalProperties: true` ใน Contract ที่ข้าม Module Boundary
+- ทุก Schema มี `$id` พร้อม Version และมี Migration Rule เมื่อเปลี่ยน Major Version
+
+## 3.3 Python Runtime Distribution
+
+- Bundle Python เป็น Sidecar (เช่น embeddable Python + locked wheels หรือ PyInstaller) — ตัดสินใจใน ADR
+- **Lazy start:** ไม่ start Python จนกว่าจะมีงาน AI ครั้งแรก เพื่อไม่ให้กระทบ Cold Startup
+- Local ML (STT, Embeddings) เป็น **Optional Component** ดาวน์โหลดแยก เพื่อลดขนาด Installer
+- ทดสอบ False Positive ของ Antivirus/SmartScreen กับ Binary ที่ Bundle
+
+## 3.4 FFmpeg Licensing and Codecs
+
+- เลือก Build ของ FFmpeg ให้ชัดเจน (LGPL vs GPL) และปฏิบัติตาม License (แนบ License, แจ้ง Source)
+- พิจารณา Hardware Encoder (NVENC / Quick Sync / AMF) และ Windows Media Foundation สำหรับ H.264/HEVC
+- เรื่อง Patent/Codec Licensing สำหรับการแจกจ่ายเชิงพาณิชย์ต้องผ่านการตรวจสอบทางกฎหมาย
+
+---
+
+# 4. Core Modules
+
+| # | Module | Process | Milestone |
+|---|---|---|---|
+| 4.1 | Workspace Manager | Rust | M1 |
+| 4.2 | Project Manager | Rust | M1 |
+| 4.3 | Editing Engine | Rust | M2 |
+| 4.4 | Preview Engine | Rust (+Frontend) | M0 spike / M2 |
+| 4.5 | Render Engine | Rust | M2 |
+| 4.6 | Asset Manager | Rust | M1 |
+| 4.7 | Job Queue | Rust | M1 |
+| 4.8 | AI Provider Hub | Python | M3 |
+| 4.9 | Agent Runtime | Python | M3 |
+| 4.10 | Workflow Engine | Rust | M3 |
+| 4.11 | Handoff Manager | Rust | M4 |
+| 4.12 | Desktop Integration Hub + Client Adapters | Rust | M4 |
+| 4.13 | Context Packager | Python | M3/M4 |
+| 4.14 | Result Validator | Rust (schema) + Python (content) | M3 |
+| 4.15 | Service Registry | Rust (registry) + Python (adapters) | M3 |
+| 4.16 | Memory & Knowledge Engine (รวม Obsidian) | Rust (files/metadata) + Python (index/retrieval) | M5 |
+| 4.17 | MCP Gateway + Bridge | Rust | M3 |
+| 4.18 | Permission & Policy Engine | Rust | M1 (basic) → M3 |
+
+## 4.1 Workspace Manager
+
+- Multiple Workspaces, Multiple Project Tabs
+- Workspace Preferences, Recent Projects
+- Project Switching, Workspace Session Restore
+
+แต่ละ Workspace รักษาสถานะ Project และ UI แยกกัน Project ที่ไม่ได้ Active ต้อง Unload ข้อมูลหนัก (Thumbnail Cache, Waveform) เพื่อควบคุม Memory
+
+## 4.2 Project Manager
+
+- Create / Open / Close Project
+- Project Metadata, Settings, Snapshot, Version, Recovery
+- Project Export / Import (เป็น Package เดียว)
+
+**Project Package Format:**
+
+```text
+MyVideo.acsproj/
+├── project.json          (manifest: id, schema_version, app_version)
+├── project.db            (timeline, edit ops, asset refs, jobs, handoff)
+├── assets/               (Project Managed Assets)
+├── snapshots/
+├── knowledge/            (Project notes — Markdown)
+└── cache/                (proxies, thumbnails, waveforms — ลบได้, สร้างใหม่ได้)
+```
+
+- Project มี `revision` (เพิ่มขึ้นทุก Commit) ใช้สำหรับ Optimistic Concurrency และ Edit Proposal
+- เปิด Project ที่ Schema Version เก่า → Migrate อัตโนมัติพร้อม Backup ก่อน Migrate
+- Project ต้องเปิดได้แม้ Global Asset บางไฟล์หาย (แสดงเป็น Offline Media)
+
+## 4.3 Editing Engine
+
+### Timeline Time Model
+
+- ใช้ **Integer Ticks** เป็นหน่วยเวลาภายใน (เสนอ: flicks = 1/705,600,000 วินาที ซึ่งหารลงตัวกับ Frame Rate และ Audio Sample Rate ทั่วไป) หรือ Rational Time (`value/rate` แบบ integer)
+- **ห้ามใช้ Floating-point Seconds** เป็น Source of Truth
+- Sequence มี Frame Rate ของตัวเอง ทุก Edit ถูก Snap กับ Frame Boundary ของ Sequence
+- รองรับ VFR Source โดย Conform ระหว่าง Import/Proxy
+
+### Capabilities
+
+- Multi-track Timeline: Video, Audio, Image, Text/Subtitle Tracks
+- Clip Trimming, Split / Merge, Ripple / Roll
+- Transitions, Effects, Speed Control, Keyframes
+- Undo / Redo (Operation-based), Edit History
+
+### EditOperation
+
+ทุกการแก้ไขเป็น `EditOperation` ที่:
+
+- Serialize ได้, Reversible (มี inverse) และ Group ได้ (หนึ่ง Undo Step = หลาย Operation)
+- บันทึก `actor` (user / agent_id / client_id), `base_revision`, `timestamp`
+
+### Edit Proposal Protocol (สำหรับ AI)
+
+AI ห้ามแก้ Timeline โดยตรง ต้องส่ง Proposal:
+
+```json
+{
+  "proposal_id": "ulid",
+  "project_id": "ulid",
+  "timeline_id": "ulid",
+  "base_revision": 1042,
+  "actor": { "type": "agent", "id": "editor-agent" },
+  "rationale": "ตัดช่วงเงียบเกิน 1.5 วินาที",
+  "operations": [ { "op": "trim_clip", "clip_id": "...", "in_ticks": 0, "out_ticks": 0 } ]
+}
+```
+
+ขั้นตอน:
+
+1. `validate` — Schema, Permission, Clip/Track มีอยู่จริง, ไม่ทับ Locked Track
+2. `rebase` — ถ้า `base_revision` ไม่ตรงกับปัจจุบัน ลอง Rebase อัตโนมัติ; ถ้า Conflict → สถานะ `needs_review`
+3. `preview` — ผู้ใช้เห็น Diff บน Timeline (Ghost Clips) ก่อนอนุมัติ
+4. `apply` — Commit เป็น Undo Group เดียว, revision +1
+5. ผู้ใช้สามารถ Approve ทั้งหมด / บางส่วน / Reject
+
+## 4.4 Preview Engine
+
+> v2.0 ไม่ได้กำหนดส่วนนี้ — เป็นความเสี่ยงทางเทคนิคสูงสุดของโปรเจกต์
+
+ข้อกำหนด:
+
+- Playback แบบ Real-time ของ Multi-track (อย่างน้อยกับ Proxy Media)
+- Frame-accurate Scrubbing
+- A/V Sync
+- Preview Effect/Transition/Text ให้ตรงกับผล Render (หรือแจ้งความต่างอย่างชัดเจน)
+
+ตัวเลือกที่ต้องทำ Spike ใน M0 แล้วบันทึกเป็น ADR:
+
+| Option | แนวทาง | ข้อดี | ข้อเสีย |
+|---|---|---|---|
+| A | WebCodecs + WebGL/WebGPU ใน WebView2 ใช้ Proxy Media | Composite ใน UI โดยตรง, ไม่ต้องส่ง Frame ข้าม Process | Effect ต้อง Implement 2 ชุด (Preview vs FFmpeg Render) |
+| B | Rust Native Decode + GPU Composite (wgpu) แล้วส่ง Frame ไปยัง UI | Pipeline เดียวกับ Render ได้ | การส่ง Frame เข้า WebView มีต้นทุนสูง |
+| C | ใช้ Framework สำเร็จรูป (เช่น MLT, GStreamer Editing Services) | ได้ฟีเจอร์ตัดต่อจำนวนมาก | Dependency ใหญ่, Licensing, การ Integrate กับ Tauri |
+
+เกณฑ์ตัดสิน: 1080p30, 3 Video Tracks + 2 Audio Tracks + Text Overlay บน Reference Hardware ต้องเล่นได้ไม่ Drop Frame เกิน 1%
+
+## 4.5 Render Engine
+
+- Video / Audio Export, Proxy, Thumbnail, Waveform Generation
+- Batch Rendering, Render Queue, Presets, Progress, Cancellation
+- Hardware Encoding เมื่อมี (ตรวจจับ GPU)
+- Render ทำงานใน FFmpeg Child Process แยกจาก UI; Render Graph สร้างจาก Timeline Model (Pure Function: Timeline → FFmpeg filtergraph / render plan)
+- Subtitle/Text ใช้ Renderer ที่รองรับ Complex Text Shaping (เช่น libass + HarfBuzz) และต้องมี Test สำหรับสระ/วรรณยุกต์ไทยซ้อน
+
+## 4.6 Asset Manager
+
+ประเภท Storage:
+
+| ประเภท | ความหมาย |
+|---|---|
+| Global Managed | อยู่ใน Global Library ใช้ร่วมหลาย Project |
+| Project Managed | อยู่ใน `assets/` ของ Project |
+| Linked External | อ้างอิง Path ภายนอก ไม่คัดลอก (อาจหาย → Offline) |
+| Imported Copy | เป็น *Action* ตอน Import (คัดลอกเข้า Global หรือ Project) ไม่ใช่ประเภทแยก |
+| Snapshot | Asset ที่ถูก Pin กับ Version ของ Project |
+
+Metadata: Asset ID, SHA-256, File Type, Size, Duration, Width/Height, FPS (+VFR flag), Codec, Audio Channels/Sample Rate, Color Space, Source URL, **Provenance** (generated_by: provider/model/prompt_ref, หรือ imported), License Information, Tags, Project References, Storage Location
+
+กฎ:
+
+- ห้ามลบ Asset ที่ยังถูกอ้างอิงโดย Project, Snapshot, Job, Workflow หรือ Handoff
+- การลบเป็น 2 ขั้น: Mark → Garbage Collect (พร้อม Trash ที่กู้คืนได้)
+- Hash คำนวณแบบ Background สำหรับไฟล์ใหญ่ ไม่บล็อกการ Import
+
+## 4.7 Job Queue
+
+ดู §8
+
+## 4.8 AI Provider Hub
+
+```text
+Provider
+   └── Model
+         └── Capability (text, image, video, audio, stt, tts, embedding, vision, tool_calling)
+```
+
+- Multiple Providers, Model Selection
+- Routing: Manual / Automatic / Fallback
+- Health Checks, Token Usage, Cost Tracking, Latency Tracking
+- **Budget Limits:** Hard cap ต่อ Request / Workflow Run / วัน / เดือน — เมื่อชนเพดานต้องหยุดและขออนุมัติ
+- Price Table มี Version และวันที่อัปเดต; ค่าใช้จ่ายที่แสดงเป็น "ประมาณการ" จนกว่าจะได้ Usage จริงจาก Provider
+- **Data Egress Policy ต่อ Provider:** ผู้ใช้กำหนดได้ว่า Provider ใดรับข้อมูลระดับใด (ดู §13.5)
+- ห้ามเปลี่ยน Model โดยเงียบ ๆ ต้องแจ้งผู้ใช้เมื่อใช้ Fallback และบันทึกลง Job
+
+## 4.9 Agent Runtime
+
+Agent Roles (ค่าเริ่มต้น — ปรับได้):
+
+Coordinator, Planner, Researcher, Scriptwriter, Reviewer, Visual Director, Asset Creator, Voice Director, Editor, Quality Checker
+
+> หมายเหตุ: เริ่มด้วย Role น้อยที่สุดที่ Use Case หลักต้องใช้ (เช่น Scriptwriter, Reviewer, Editor) แล้วเพิ่มเมื่อมีหลักฐานว่าจำเป็น
+> "Memory Manager" ไม่ควรเป็น Agent ที่เขียน Memory ได้เอง — ให้เป็นผู้สร้าง Memory Proposal เท่านั้น
+
+Agent Definition (เป็น Versioned Config):
+
+- Role, System Instructions, Allowed Tools, Allowed Projects
+- Model Preference, Token Budget, Cost Limit
+- Maximum Iterations, Timeout, Permission Scope
+
+Agent ไม่มีสิทธิ์เข้าถึง Database หรือ File System โดยตรง ทุกการกระทำผ่าน Tool → Permission Engine (Rust)
+
+## 4.10 Workflow Engine
+
+ดู §9 — State และ Scheduling อยู่ใน Rust; การทำงานของแต่ละ Step ถูก Dispatch เป็น Job ไปยัง Python Worker, Render Worker หรือ Handoff
+
+## 4.11 Handoff Manager
+
+เจ้าของ Lifecycle ของ Cross-Desktop Tasks:
+
+- สร้าง Task, กำหนด Client ปลายทาง
+- สั่ง Context Packager สร้าง Context Snapshot
+- ติดตามสถานะ, รับผลลัพธ์และ Artifacts
+- ส่งให้ Result Validator
+- ส่งงานต่อไปยัง Step ถัดไปของ Workflow
+- จัดการ Retry, Expiry, Manual Handoff
+
+## 4.12 Desktop Integration Hub + Client Adapters
+
+- Client Registration (สร้าง Per-client Token + ติดตั้ง Config ให้ Client เมื่อผู้ใช้อนุญาต)
+- Capability Registry (จากการทดสอบจริงต่อ Client Version — ดู §5.5)
+- Client Health (Last Seen, Bridge Version)
+- Client Permissions, Task Routing
+
+Client Adapter แปลง Task กลางให้เข้ากับ Client:
+
+| Mode | กลไก |
+|---|---|
+| **MCP-connected (Pull)** | Client เชื่อม MCP Bridge แล้วดึง Task ผ่าน `handoff.*` Tools เมื่อผู้ใช้สั่งใน Client |
+| **Assisted / Manual** | Studio สร้าง Prompt + Context Package (คัดลอก/ไฟล์ Zip) ผู้ใช้นำไปวางใน Client แล้วนำผลกลับมา (วาง Text / ลากไฟล์ / Import JSON) |
+
+Manual Handoff ต้องเป็นเส้นทางที่ใช้งานได้จริงและผ่าน Validation เดียวกับ MCP
+
+## 4.13 Context Packager
+
+แหล่งข้อมูล: Project Metadata, Timeline Context, Asset Metadata, Memory, Knowledge Notes, Previous Results, Workflow Instructions
+
+หลักการ:
+
+- ส่งเฉพาะข้อมูลที่จำเป็น ไม่ส่งทั้ง Project หรือทั้ง Vault
+- จำกัด Token Budget ต่อ Task
+- ตรวจ Permission + **Data Egress Policy** ของปลายทาง ก่อนรวมข้อมูล
+- **ทำเครื่องหมายแหล่งที่มา** ของแต่ละส่วน (trusted instruction vs. untrusted content) เพื่อลด Prompt Injection
+- ผลลัพธ์เป็น **Context Snapshot** ที่ Immutable มี `context_snapshot_id`, hash, รายการ Source References — บันทึกโดย Rust Core
+
+## 4.14 Result Validator
+
+สองชั้น:
+
+1. **Structural (Rust):** JSON Schema, Required Fields, Artifact References, File Type/Size/Hash, Project Ownership, `base_revision` Compatibility
+2. **Content (Python, optional):** Completeness, Policy Checks, LLM-as-judge (ถ้ากำหนดใน Workflow)
+
+ผลลัพธ์: `validated` / `rejected` (พร้อมเหตุผล) / `needs_review`
+
+## 4.15 Service Registry
+
+หมวดหมู่: Image Gen, Video Gen, Audio Gen, TTS, STT, Research, Media Processing, Image Processing, Knowledge, Editing
+
+ทุก Service มี Manifest + Input/Output JSON Schema + Cost Model + Required Permissions
+
+```text
+Agent / Workflow Step
+  ↓
+Tool Registry
+  ↓
+Permission & Policy Check (Rust)   ← budget, egress, approval
+  ↓
+Job Queue
+  ↓
+Service Adapter (Python / Plugin WASM / Local Tool)
+  ↓
+External API / Local Tool
+  ↓
+Result Validator
+  ↓
+Asset Manager (+ Provenance)
+```
+
+## 4.16 Memory & Knowledge Engine (รวม Obsidian)
+
+### Memory Scopes
+
+| Scope | อายุ | ตัวอย่าง |
+|---|---|---|
+| Global | ถาวร | สไตล์การเขียนของผู้ใช้, Brand Guidelines |
+| Project | ตามอายุ Project | ตัวละคร, โทนเรื่อง, การตัดสินใจ |
+| Session | หมดเมื่อปิด Session (หรือสรุปเป็น Project Memory เมื่อผู้ใช้อนุมัติ) | บริบทการสนทนา |
+
+### Source of Truth
+
+- **Memory และ Knowledge Notes เก็บเป็น Markdown + YAML Frontmatter** (อ่านได้ด้วยคน, ใช้กับ Obsidian ได้)
+- Database/Index เป็นเพียง **Derived Index** ลบแล้วสร้างใหม่ได้
+- Frontmatter ต้องมี: `id`, `scope`, `source_refs`, `created_by` (user/agent), `status` (proposed/approved), `confidence`, `expires_at` (optional)
+
+### Memory Lifecycle
+
+- AI สร้างได้เฉพาะ **Memory Proposal** (`status: proposed`)
+- ผู้ใช้อนุมัติ หรือกำหนด Auto-approve Policy ต่อประเภท
+- Memory ที่ไม่มี Source Reference ห้ามใช้เป็นข้อเท็จจริง
+- Conflict Detection: เมื่อ Memory ใหม่ขัดกับเดิม → แสดงให้ผู้ใช้เลือก
+
+### Obsidian Integration
+
+- Connect Existing Vault: **Read-only เป็นค่าเริ่มต้น**
+- ถ้าผู้ใช้อนุญาตให้เขียน Studio เขียนได้เฉพาะในโฟลเดอร์ที่กำหนด (เช่น `AI Content Studio/`) เท่านั้น
+- ห้ามแก้ `.obsidian/` Configuration หรือ Plugin Settings
+- Markdown Read/Write, YAML Frontmatter, Wikilinks, Backlinks
+- File Watcher + Incremental Indexing, Rename/Delete Detection
+- Conflict Detection: ใช้ mtime + hash ก่อนเขียน; ถ้าไฟล์ถูกแก้ระหว่างนั้น → ไม่เขียนทับ สร้าง Conflict Record
+- รองรับกรณี Vault อยู่บน Cloud Sync Folder (OneDrive/Dropbox) ซึ่ง File Event อาจซ้ำหรือมาช้า
+
+## 4.17 MCP Gateway + Bridge
+
+- Local STDIO ผ่าน `acs-mcp.exe` (Bridge)
+- Streamable HTTP (optional, localhost only, ปิดค่าเริ่มต้น)
+- Tool / Resource / Prompt Registration
+- Authentication: Per-client Token
+- Permission Scopes + Project Scopes ต่อ Client
+- Rate Limiting ต่อ Client
+- Audit Logging ทุก Tool Call (client_id, tool, args hash, result status)
+- ไม่มี Public MCP Server
+
+## 4.18 Permission & Policy Engine
+
+Principal: `user`, `agent:{id}`, `client:{id}`, `plugin:{id}`
+
+Permission เป็น Capability-based Scope แทน Level หยาบ ๆ:
+
+```text
+project:{project_id}:read
+project:{project_id}:timeline:propose
+project:{project_id}:asset:create
+project:{project_id}:asset:delete      (ต้อง approval เสมอ)
+service:{service_id}:execute
+memory:{scope}:propose
+egress:{provider_id}:level:{public|internal|confidential}
+```
+
+Policy เพิ่มเติม: Budget, Approval Required, Rate Limit, Time Window
+
+ทุกการตัดสินใจของ Policy Engine ถูกบันทึกใน Audit Log
+
+---
+
+# 5. AI Desktop Integration — Level 2
+
+## 5.1 Definition
+
+Level 2 หมายถึง AI Desktop หลายตัวสามารถรับงานต่อเนื่องจากกันได้ผ่าน AI Content Studio โดย AI แต่ละตัวไม่ต้องเชื่อมต่อกันโดยตรง Studio เป็นผู้ควบคุม Task, Context, Artifacts และ Workflow ทั้งหมด
+
+```text
+Claude Desktop ──► Studio ──► ChatGPT Desktop ──► Studio ──► Gemini ──► Studio ──► Final Result
+```
+
+## 5.2 ข้อจำกัดจริงที่ต้องออกแบบรองรับ
+
+1. **MCP เป็น Pull-based:** Studio ไม่สามารถสั่งให้ AI Desktop เริ่มทำงานเองได้ Client จะเรียก Tool ก็ต่อเมื่อผู้ใช้พิมพ์สั่งใน Client นั้น ดังนั้น "Dispatched" หมายถึง "พร้อมให้ Client ดึง" และ UI ต้องบอกผู้ใช้ว่า **ต้องไปเปิด Client ไหน และพิมพ์อะไร** (Studio ควรสร้างข้อความสั้นให้คัดลอกได้ เช่น "ตรวจงานที่ได้รับมอบหมายจาก AI Content Studio")
+2. **ความสามารถของแต่ละ Client ต่างกัน:** บาง Client รองรับเฉพาะ Remote MCP (HTTPS) ไม่รองรับ Local STDIO ซึ่งขัดกับหลัก "No Public Server" — Client เหล่านั้นต้องใช้ Manual Handoff จนกว่าจะมีทางเลือกที่ปลอดภัย
+3. **ไม่มีการรับประกันเวลาเสร็จ:** Task อาจรอเป็นชั่วโมงหรือหลายวัน ต้องมี `expires_at` และการแจ้งเตือน
+4. **ไม่มีการรับประกันว่า Client ทำตาม Instruction:** ผลลัพธ์ต้องผ่าน Validation ทุกครั้ง
+
+### เมื่อไรควรใช้ Desktop Handoff vs. API Agent
+
+| ใช้ API Agent (อัตโนมัติ) เมื่อ | ใช้ Desktop Handoff เมื่อ |
+|---|---|
+| ต้องการทำงานอัตโนมัติไม่ต้องรอคน | ต้องการใช้ Subscription ของ Desktop App แทนการจ่าย API |
+| ต้องควบคุม Model/Cost/Output Format อย่างแม่นยำ | ต้องการความสามารถเฉพาะของ Client (เครื่องมือ/ส่วนขยายของ Client) |
+| Step อยู่กลาง Pipeline ที่ต้องเร็ว | ผู้ใช้ต้องการคุยโต้ตอบ/ปรับแต่งกับ AI ระหว่างทำงาน |
+
+Workflow Engine ต้องรองรับให้ Step เดียวกันเลือกได้ว่าจะรันผ่าน API Agent หรือ Desktop Handoff
+
+## 5.3 Handoff Task Contract (v1.1)
+
+```json
+{
+  "schema_version": "1.1",
+  "task_id": "ulid",
+  "parent_task_id": null,
+  "project_id": "ulid",
+  "workflow_run_id": "ulid",
+  "workflow_step_id": "ulid",
+  "attempt": 1,
+  "from": { "type": "studio", "id": "studio" },
+  "to": { "type": "client", "id": "claude_desktop" },
+  "task_type": "script_writing",
+  "objective": "Write a documentary script",
+  "instructions": ["..."],
+  "context_snapshot_id": "ulid",
+  "base_revision": 1042,
+  "input_artifacts": [
+    { "artifact_id": "ulid", "kind": "markdown", "sha256": "..." }
+  ],
+  "expected_output": {
+    "format": "json",
+    "schema_ref": "contracts://results/script_result/1.0"
+  },
+  "permission_scope": [
+    "project:{project_id}:read"
+  ],
+  "constraints": {
+    "project_access": "read_only",
+    "max_iterations": 1
+  },
+  "budget": { "max_cost_usd": null, "max_tokens": null },
+  "priority": 5,
+  "status": "ready_for_handoff",
+  "approval_policy": "before_dispatch",
+  "idempotency_key": "string",
+  "created_at": "2026-11-30T10:00:00Z",
+  "expires_at": "2026-12-03T10:00:00Z",
+  "trace_id": "string"
+}
+```
+
+Enums (ต้องกำหนดครบใน Schema จริง):
+
+- `status`: ดู §5.4
+- `approval_policy`: `none` | `before_dispatch` | `before_accept` | `both`
+- `constraints.project_access`: `none` | `read_only` | `propose_changes`
+- `task_type`: ลงทะเบียนใน Registry พร้อม `schema_ref` ของผลลัพธ์ที่คาดหวัง
+
+## 5.4 Task State Machine
+
+```text
+draft ──► waiting_approval ──► ready_for_handoff ──► claimed ──► submitted ──► validating ──► completed
+                │                     │                 │            │              │
+                ▼                     ▼                 ▼            ▼              ├──► needs_review ──► completed / rejected
+            cancelled              expired          expired      (invalid) ──►      └──► rejected ──► (retry → new attempt) / failed
+```
+
+| From | To | Trigger | Actor |
+|---|---|---|---|
+| draft | waiting_approval | `approval_policy` มี before_dispatch | Studio |
+| draft / waiting_approval | ready_for_handoff | ผู้ใช้อนุมัติ หรือไม่ต้องอนุมัติ | User / Studio |
+| ready_for_handoff | claimed | Client เรียก `handoff.claim_task` | Client |
+| claimed | ready_for_handoff | Lease หมดอายุโดยไม่มีผล | Studio |
+| claimed | submitted | Client เรียก `handoff.submit_result` | Client |
+| submitted | validating | อัตโนมัติ | Studio |
+| validating | completed | Validated (+ อนุมัติถ้า before_accept) | Studio / User |
+| validating | needs_review | Validator ไม่แน่ใจ | Studio |
+| validating | rejected | Validation ไม่ผ่าน | Studio |
+| rejected | ready_for_handoff (attempt+1) | Retry Policy อนุญาต | Studio |
+| rejected | failed | เกิน Retry | Studio |
+| any non-terminal | needs_user_input | Client ขอข้อมูลเพิ่ม (`handoff.request_input`) | Client |
+| any non-terminal | cancelled | ผู้ใช้ยกเลิก | User |
+| any non-terminal | expired | เลย `expires_at` | Studio |
+
+Terminal States: `completed`, `failed`, `cancelled`, `expired`
+
+**มีเพียง Studio เท่านั้นที่เปลี่ยนเป็น `completed` ได้**
+
+## 5.5 Client Capability Registry
+
+```json
+{
+  "client_id": "claude_desktop",
+  "client_version": "x.y.z",
+  "verified_at": "2026-11-30T10:00:00Z",
+  "verified_by": "capability_probe_v1",
+  "transport": ["stdio"],
+  "capabilities": {
+    "tools": true,
+    "resources": true,
+    "prompts": true,
+    "sampling": false,
+    "background_execution": false,
+    "artifact_submission": true
+  },
+  "handoff_modes": ["mcp_pull", "manual"]
+}
+```
+
+ตัวอย่างเป็นข้อมูลจำลองสำหรับอธิบาย Schema ไม่ใช่ความสามารถที่ยืนยันแล้วของ Client จริง
+
+- ความสามารถต้องมาจาก **Capability Probe** (การทดสอบอัตโนมัติ/กึ่งอัตโนมัติ) ต่อ Client Version
+- เมื่อ Client Version เปลี่ยน → สถานะ Capability เป็น `unverified` จนกว่าจะ Probe ใหม่
+- ห้ามแสดงสถานะ Connected จนกว่าจะมี Tool Call สำเร็จจาก Client นั้นจริง
+
+---
+
+# 6. MCP Tool Specification
+
+Tool ทุกตัว: ตรวจ Permission + Project Scope, มี Input/Output Schema, Audit Log, Rate Limit
+
+## Project Tools
+
+- `project.list`, `project.get_overview`, `project.get_context`
+- (`project.open` ใช้เฉพาะเมื่อผู้ใช้อนุญาต — การเปิด Project เปลี่ยน UI ของผู้ใช้)
+
+## Timeline Tools
+
+- `timeline.get`, `timeline.get_tracks`
+- `timeline.validate_edit` (dry-run)
+- `timeline.propose_edit` (สร้าง Proposal ไม่ใช่แก้ตรง)
+
+## Asset Tools
+
+- `asset.search`, `asset.get`, `asset.get_metadata`
+- `asset.import` (จาก Artifact ที่ Client ส่งมา → เข้า Validation ก่อน)
+
+## Memory Tools
+
+- `memory.search`, `memory.get`
+- `memory.propose` (ไม่ใช่ create ตรง)
+
+## Service Tools
+
+- `service.list`, `service.get`
+- `service.estimate_cost`
+- `service.execute` (ผ่าน Budget/Approval Policy → สร้าง Job)
+
+## Job Tools
+
+- `job.submit`, `job.status`, `job.cancel` (เฉพาะ Job ที่ Client นั้นสร้าง)
+
+## Handoff Tools
+
+- `handoff.list_assigned_tasks`
+- `handoff.get_task`
+- `handoff.get_context` (คืน Context Snapshot ตาม Permission)
+- `handoff.claim_task` (ได้ Lease)
+- `handoff.report_progress`
+- `handoff.submit_artifact`
+- `handoff.submit_result` (เปลี่ยนสถานะเป็น `submitted` เท่านั้น)
+- `handoff.request_input` (ขอข้อมูลเพิ่มจากผู้ใช้)
+- `handoff.request_revision` (เฉพาะ Task ประเภท Review — ขอให้ Task ต้นทางแก้ไข)
+
+> เอา `handoff.complete_task` ออก — การปิดงานเป็นสิทธิ์ของ Studio หลัง Validation เท่านั้น
+
+---
+
+# 7. Database Architecture
+
+## 7.1 Layout
+
+| ไฟล์ | ขอบเขต | Writer |
+|---|---|---|
+| `%APPDATA%/AIContentStudio/app.db` | Global | Rust Core |
+| `<project>.acsproj/project.db` | ต่อ Project | Rust Core |
+| `%LOCALAPPDATA%/AIContentStudio/index/knowledge-index.db` | Derived | Python Worker |
+
+เปิดใช้: WAL, Foreign Keys, Migrations (ต่อไฟล์), Explicit Indexes, FTS5, sqlite-vec (optional), `busy_timeout`
+
+> ระวัง: WAL บน Network Drive / Cloud Sync Folder ไม่ปลอดภัย — ถ้า Project อยู่ใน OneDrive/Dropbox ต้องเตือนผู้ใช้ หรือเปิดในโหมด Copy-local
+
+## 7.2 Core Tables
+
+**app.db**
+
+```text
+workspaces, workspace_tabs, recent_projects, settings
+providers, provider_models, provider_prices, provider_usage
+services, service_manifests
+plugins, plugin_permissions
+desktop_clients, client_capabilities, client_tokens (hash only)
+global_assets, global_asset_locations, global_asset_tags, collections
+global_memory_index (metadata only)
+vaults, vault_sync_state
+jobs (global-scoped), job_attempts, job_events
+audit_logs (append-only)
+schema_migrations
+```
+
+**project.db**
+
+```text
+project_meta, project_settings, project_revisions, project_snapshots
+timelines, tracks, clips, effects, keyframes
+edit_operations, edit_groups, edit_proposals
+assets, asset_references, asset_locations, asset_provenance
+jobs, job_dependencies, job_attempts, job_events
+workflow_definitions (pinned version), workflow_runs, workflow_steps
+agent_runs, agent_messages
+context_snapshots
+handoff_tasks, handoff_attempts, handoff_artifacts, handoff_events, handoff_approvals
+memory_records (metadata; content in Markdown)
+sync_conflicts
+schema_migrations
+```
+
+## 7.3 Database Rules
+
+- ULID เป็น Primary Key (เรียงตามเวลาได้)
+- Timestamps เป็น UTC ISO-8601
+- Foreign Keys + Explicit Indexes
+- Migration แบบ Forward-only พร้อม **Backup อัตโนมัติก่อน Migrate** (แทน Rollback Script ซึ่งใน SQLite ทำได้ยาก)
+- No Secrets, No Binary Media ใน Database
+- Repository Pattern (ใน Rust)
+- Optimistic Concurrency ผ่าน `version`/`revision` column
+- Event/History Tables (`*_events`, `audit_logs`) เป็น Append-only และมี Retention Policy
+
+---
+
+# 8. Durable Job Queue
+
+ใช้ SQLite Durable Queue ที่ Rust เป็นเจ้าของ ไม่จำเป็นต้องใช้ Redis/Celery
+
+## 8.1 Unified State Model
+
+```text
+Workflow Run   : pending → running → (paused) → succeeded | failed | cancelled
+   └─ Step     : pending → ready → running | waiting_external | waiting_approval → succeeded | failed | skipped | cancelled
+        └─ Job : queued → leased → running → succeeded | failed | cancelled
+                               └→ retry_scheduled → queued
+```
+
+- Step ที่เป็น Handoff อยู่ในสถานะ `waiting_external` และ **ไม่สร้าง Job ที่ถือ Worker** — รอ Event จาก Handoff Manager
+- Step ที่รอผู้ใช้อยู่ในสถานะ `waiting_approval` — ไม่ใช่สถานะของ Job
+
+## 8.2 Features
+
+- Priority, Concurrency Control ต่อ Pool
+- Retry Policy (Exponential Backoff + Jitter) แยกตามประเภท Error (Transient vs Permanent)
+- Timeout, Cancellation (Cooperative + Hard Kill สำหรับ FFmpeg)
+- Checkpoint สำหรับงานยาว
+- Dependency
+- Idempotency Key
+- Crash Recovery ผ่าน Lease + Heartbeat
+- Dead Letter (Failed Jobs ที่ตรวจดู/รันใหม่ได้)
+
+## 8.3 Worker Pools
+
+| Pool | Executor | Concurrency เริ่มต้น |
+|---|---|---|
+| llm | Python | 4 |
+| image / video gen | Python | 2 |
+| tts / stt | Python | 2 |
+| local_ml | Python | 1 (GPU/CPU bound) |
+| render | Rust → FFmpeg | 1 |
+| media_analysis (probe, thumbnail, proxy, waveform) | Rust → FFmpeg | 2 |
+
+## 8.4 External Paid Calls — Retry Safety
+
+- งานที่ "ส่ง Request ไปแล้วแต่ไม่รู้ผล" (Timeout หลังส่ง) ห้าม Retry อัตโนมัติถ้า Provider ไม่รองรับ Idempotency — ให้สถานะ `needs_review` เพื่อป้องกันการเรียกเก็บเงินซ้ำ
+- ใช้ Provider-side Idempotency Key เมื่อรองรับ
+- งาน Async ของ Provider (เช่น Video Gen ที่คืน Job ID) ต้องเก็บ Remote Job ID เพื่อ Resume การ Poll หลัง Crash
+
+---
+
+# 9. Workflow Engine
+
+Workflow Definition เป็น **DAG** ที่มี Node พิเศษสำหรับ Loop แบบจำกัดรอบ
+
+## 9.1 Node Types
+
+- `task` (API Agent / Service / Local Tool)
+- `handoff` (Desktop Client)
+- `approval` (Human)
+- `condition` (Branch)
+- `parallel` / `join`
+- `loop` (Bounded: `max_iterations`, `exit_condition`) — Runtime จะ Unroll เป็น Iteration ที่บันทึกแยกกัน ทำให้ Graph ที่ถูกบันทึกยังเป็น DAG
+
+## 9.2 Example
+
+```text
+Start
+  │
+  ▼
+┌──────────── loop (max 3, exit when review.approved) ─────────────┐
+│  Generate/Rewrite Script ──► Review Script                       │
+└──────────────────────────────────────────────────────────────────┘
+  │
+  ▼
+Approval (User) ──► Visual Direction ──► parallel ┬─► TTS
+                                                  └─► Asset Creation
+                                                         │
+                                                       join
+                                                         │
+                                                         ▼
+                                          Assemble Timeline (Edit Proposal)
+                                                         │
+                                                         ▼
+                                                     QA Review
+                                                         │
+                                                         ▼
+                                                      Export
+```
+
+## 9.3 Requirements
+
+- Conditional Branches, Parallel Tasks, Bounded Loops
+- Retry ต่อ Step, Human Approval
+- Failure Recovery: Resume จาก Step ที่ล้มเหลวโดยไม่รัน Step ที่สำเร็จแล้วซ้ำ
+- **Versioned Workflow Definitions:** Run ที่เริ่มแล้วผูกกับ Version เดิมเสมอ (Pin)
+- Workflow Cancellation
+- Budget ต่อ Workflow Run (รวมทุก Step)
+- Templates สำเร็จรูปสำหรับ Use Case หลัก
+
+---
+
+# 10. Knowledge Architecture
+
+## 10.1 Storage Structure
+
+Internal Knowledge Base (Studio เป็นเจ้าของ):
+
+```text
+Knowledge/
+├── Global/
+├── AI-Memory/
+│   └── Global/
+└── Templates/
+```
+
+Project Knowledge อยู่ใน Project Package:
+
+```text
+MyVideo.acsproj/knowledge/
+├── Story/
+├── Research/
+├── Production/
+├── Notes/
+└── AI-Memory/
+    └── Sessions/
+```
+
+External Obsidian Vault: Read-only โดยค่าเริ่มต้น เขียนได้เฉพาะโฟลเดอร์ที่ผู้ใช้อนุญาต
+
+## 10.2 Retrieval Pipeline
+
+```text
+Task / User Request
+    ↓
+Scope Resolution (project, vaults, permission, egress policy)
+    ↓
+Query Building (keywords + optional embedding)
+    ↓
+Hybrid Search (FTS5 + Vector) 
+    ↓
+Ranking (recency, scope priority, approved > proposed)
+    ↓
+Deduplication
+    ↓
+Context Builder (mark sources, mark untrusted)
+    ↓
+Token Budget Check
+    ↓
+Context Snapshot (stored by Rust)
+    ↓
+AI Provider / Desktop Handoff
+```
+
+## 10.3 Thai Language Support
+
+- FTS5 tokenizer มาตรฐาน (`unicode61`) **ไม่ตัดคำภาษาไทย** เพราะภาษาไทยไม่มีช่องว่างระหว่างคำ ทำให้ค้นหาคำย่อยไม่เจอ
+- ทางเลือก (ตัดสินใน ADR):
+  1. Pre-segmentation ก่อน Index (เช่น ICU Word Break หรือ Thai Word Segmenter) แล้วเก็บคอลัมน์ที่คั่นด้วยช่องว่าง
+  2. FTS5 `trigram` tokenizer (ค้นหาแบบ Substring ได้ แต่ Index ใหญ่และ Query ต้องยาว ≥ 3 ตัวอักษร)
+  3. Hybrid: Segmentation + Vector Search
+- ต้องมีชุด Test Query ภาษาไทยเป็น Acceptance Test
+- Embedding Model ต้องรองรับภาษาไทย และบันทึก `embedding_model` + `version` ในทุก Vector; เปลี่ยน Model → Re-index
+
+---
+
+# 11. Hybrid Asset Storage
+
+| ประเภท | Path |
+|---|---|
+| Global Assets | `%USERPROFILE%/AIContentStudio/Library/assets/` (ผู้ใช้เปลี่ยนได้) |
+| Project Assets | `<project>.acsproj/assets/` |
+| External | เก็บเป็น Reference (Path + Hash + Size + mtime) |
+| Snapshots | `<project>.acsproj/snapshots/` |
+| Cache (Proxy/Thumbnail/Waveform) | `<project>.acsproj/cache/` — ลบได้ สร้างใหม่ได้ |
+
+- SHA-256 สำหรับ Duplicate Detection (คำนวณใน Background)
+- External Asset ที่หาย: ค้นหาใหม่ด้วย Hash/ชื่อไฟล์ (Relink)
+- Snapshot ใช้ Hard Link / Reference ถ้าเป็นไปได้ เพื่อไม่ให้เปลืองพื้นที่
+- Path ทั้งหมดรองรับ Unicode (ชื่อไฟล์ภาษาไทย) และ Long Path (> 260 ตัวอักษร)
+
+Garbage Collection ต้องตรวจ: Active Project References, Workflow, Job, Handoff, Snapshot References และ Global Asset Ownership — และย้ายเข้า Trash ก่อนลบจริง
+
+---
+
+# 12. Plugin and Service SDK
+
+## 12.1 Runtime
+
+- Plugin ทำงานใน **WASM Sandbox** (Wasmtime / Extism) เป็นค่าเริ่มต้น
+- Plugin ไม่มีสิทธิ์เข้าถึง File System, Network, Process โดยตรง — ใช้ผ่าน Host Functions ที่ตรวจ Permission
+- Network Access ต้องประกาศ Allowed Hosts ใน Manifest
+- Plugin ที่ต้องใช้ Native Code / Python ต้องเป็นระดับ **"Trusted Plugin"** ที่ผู้ใช้ติดตั้งด้วยการยืนยันชัดเจน และรันเป็น Process แยก
+
+## 12.2 Manifest
+
+```json
+{
+  "plugin_id": "image_generator",
+  "name": "Image Generator",
+  "version": "1.0.0",
+  "sdk_version": "1.0",
+  "runtime": "wasm",
+  "category": "image",
+  "capabilities": ["image_generation"],
+  "permissions": ["asset:create"],
+  "network": { "allowed_hosts": ["api.example.com"] },
+  "secrets": ["example_api_key"],
+  "cost_model": { "unit": "image", "estimated_usd": 0.04 },
+  "input_schema": { "$ref": "..." },
+  "output_schema": { "$ref": "..." },
+  "signature": "..."
+}
+```
+
+ข้อกำหนด: Permission-based, Sandboxed, Versioned SDK, Schema Validation, Timeout, Memory Limit, Cost Limit, Error Handling, Audit Logging, Signature Verification
+
+---
+
+# 13. Security Architecture
+
+## 13.1 Secrets
+
+- ใช้ Windows Credential Manager (หมายเหตุ: Credential Blob มีขนาดจำกัด — Token ยาวมากต้องแบ่งเก็บหรือเข้ารหัสด้วย DPAPI แล้วเก็บไฟล์)
+- ห้ามเก็บ API Keys ใน: SQLite, Project Files, Logs, Plain-text Config, Context Snapshot, Crash Report
+- Python Worker ไม่ถือ Secret ถาวร — ขอจาก Rust ต่อ Request
+- Log Redaction อัตโนมัติสำหรับ Pattern ที่ดูเหมือน Key
+
+## 13.2 Permissions
+
+ดู §4.18 (Capability-based Scopes ต่อ Principal)
+
+## 13.3 AI Security
+
+- AI ห้ามเข้าถึง Database, ไฟล์ระบบ, Shell โดยตรง
+- AI ห้ามอ่าน Project ที่ไม่มีสิทธิ์
+- AI ห้ามลบ Asset โดยไม่มี Approval
+- AI ต้องส่ง Edit Proposal ก่อนแก้ Timeline และ Memory Proposal ก่อนสร้าง Memory
+- ทุกการดำเนินการมี Audit Log
+
+## 13.4 Prompt Injection Defense
+
+ข้อมูลจากไฟล์ภายนอก, เว็บ, Obsidian Notes, ผลลัพธ์จาก AI Client อื่น = **Untrusted Input เสมอ**
+
+กลไก:
+
+- Context Packager แยกส่วน Instruction (จาก Workflow/User) กับ Content (Untrusted) อย่างชัดเจน
+- Tool Call ที่มีผลข้างเคียง (เขียน, ลบ, ใช้เงิน, ส่งข้อมูลออก) ที่ถูกกระตุ้นระหว่างประมวลผล Untrusted Content ต้องผ่าน Policy Check และ Approval ตามระดับความเสี่ยง
+- จำกัด Tool ต่อ Step ให้น้อยที่สุด (Least Privilege)
+- ผลลัพธ์จาก Client หนึ่งที่ส่งต่อให้อีก Client ห้ามถูกนำไปเป็น Instruction โดยไม่ผ่าน Workflow Definition
+
+## 13.5 Data Egress Policy
+
+- ข้อมูลแบ่งระดับ: `public` / `internal` / `confidential` (ตั้งได้ต่อ Project, Folder, Note, Asset)
+- ผู้ใช้กำหนดต่อ Provider/Client ว่ารับข้อมูลได้ถึงระดับใด
+- Context Packager ปฏิเสธการรวมข้อมูลที่เกินระดับ และแจ้งผู้ใช้
+- Audit Log บันทึกว่าข้อมูลใดถูกส่งไปที่ใด (อ้างอิง Context Snapshot)
+
+## 13.6 Handoff Security
+
+ทุก Handoff ต้องมี: Task Scope, Project Scope, Client Identity (Token), Permission Scope, Context Snapshot, Artifact Validation (type/size/hash, ห้ามไฟล์ Executable), Audit Event
+
+## 13.7 Local Attack Surface
+
+- ไม่เปิด Port สาธารณะ; ถ้าเปิด HTTP ต้อง bind `127.0.0.1` + Token + ตรวจ `Origin`
+- Named Pipe ตั้ง ACL เฉพาะ User ปัจจุบัน
+- Tauri: เปิดเฉพาะ Commands ที่จำเป็น (Capabilities/Permissions ของ Tauri 2), ตั้ง CSP เข้มงวด, ไม่โหลด Remote Content ใน WebView หลัก
+- Markdown/HTML จาก Note หรือ AI ต้อง Sanitize ก่อน Render ใน UI
+
+## 13.8 Distribution Security
+
+- Code Signing (Authenticode) สำหรับ Installer และ Sidecar Binaries ทั้งหมด
+- Auto-update ผ่านช่องทางที่ลงลายเซ็น (Tauri Updater Signature)
+- SBOM + Dependency Vulnerability Scan ใน CI
+
+---
+
+# 14. UI Architecture
+
+```text
+┌──────────────────────────────────────────────────────────┐
+│ Top Bar / Workspace / Project Tabs / Budget Indicator    │
+├──────────┬──────────────────────────────┬────────────────┤
+│ Sidebar  │  Main Workspace              │ AI Panel       │
+│          │                              │                │
+│ Projects │  Preview                     │ Assistant      │
+│ Assets   │  Timeline                    │ Inspector      │
+│ Knowledge│                              │ Context        │
+│ Agents   │                              │ Proposals      │
+├──────────┴──────────────────────────────┴────────────────┤
+│ Bottom Panel: Jobs / Handoff / Render / Logs             │
+└──────────────────────────────────────────────────────────┘
+```
+
+## 14.1 Collaboration Center
+
+หน้าจอ: Client Manager, Capability Viewer, Task Board, Workflow Builder, Handoff Inbox, Artifact Comparison (Diff ระหว่างผลลัพธ์หลาย AI), Activity Log
+
+ผู้ใช้ต้องเห็น:
+
+- Client ที่เชื่อมต่อ (ยืนยันแล้ว) / ใช้ Manual Handoff
+- Task ที่รอ Client ดึงงาน **พร้อมคำแนะนำว่าต้องไปทำอะไรใน Client ไหน**
+- Task ที่รอผู้ใช้ / ล้มเหลว / รอตรวจสอบ
+- ค่าใช้จ่ายสะสมของ Workflow Run
+
+## 14.2 UX Rules
+
+- ห้ามแสดงสถานะ Connected หากยังไม่ได้ตรวจสอบจริง
+- ทุก Proposal (Edit / Memory) ต้องแสดง Diff ก่อนอนุมัติ
+- ทุกงานยาวมี Progress + Cancel
+- รองรับ UI ภาษาไทยและอังกฤษ (i18n ตั้งแต่ M1)
+- Keyboard Shortcuts สำหรับ Timeline (J/K/L, I/O, Split ฯลฯ)
+
+---
+
+# 15. Performance Requirements
+
+Reference Hardware (ต้องระบุจริง) เช่น: CPU 6-core รุ่นปี 2021+, RAM 16 GB, SSD NVMe, GPU ที่มี Hardware Encoder, Windows 11
+
+| Metric | Target |
+|---|---|
+| Cold Startup (UI interactive, ไม่รวม Python) | ≤ 3 s |
+| Python Worker Ready (first AI action) | ≤ 5 s |
+| UI Interaction P95 | < 100 ms |
+| Project Open P95 (500 clips) | < 2 s |
+| Timeline Scroll/Zoom (1,000 clips) | ≥ 55 fps |
+| Scrub to Frame (proxy) P95 | < 150 ms |
+| Playback 1080p30, 3V+2A tracks (proxy) | dropped frames < 1% |
+| Asset Search P95 (10k assets) | < 300 ms |
+| Knowledge Search P95 (10k notes) | < 500 ms |
+| Autosave | ≤ 1 s after idle, ไม่ทำให้ UI กระตุก |
+| Idle Memory (1 project open) | < 800 MB |
+
+ข้อกำหนดเพิ่มเติม: Timeline Virtualization, Background Thumbnail/Waveform, Proxy Media, Lazy Asset Loading, Incremental Indexing, Background Rendering, Worker Memory Limits
+
+Performance Target ต้องผ่าน Benchmark อัตโนมัติใน CI (หรือ Nightly) บน Hardware ที่ระบุ
+
+---
+
+# 16. Repository Structure
+
+```text
+ai-content-studio/
+├── apps/
+│   └── desktop/
+│       ├── src/                    (React)
+│       │   ├── app/
+│       │   ├── components/
+│       │   ├── features/
+│       │   │   ├── workspace/ projects/ editor/ timeline/ preview/
+│       │   │   ├── assets/ ai/ agents/ collaboration/ workflows/
+│       │   │   ├── knowledge/ settings/
+│       │   ├── generated/          (codegen from contracts — do not edit)
+│       │   └── stores/
+│       └── src-tauri/              (thin shell: wiring, commands → crates)
+│
+├── crates/
+│   ├── core-app/                   (composition root, supervisor)
+│   ├── contracts/                  (generated from packages/contracts)
+│   ├── storage/                    (sqlite, migrations, repositories)
+│   ├── project/                    (project package, workspace)
+│   ├── timeline/                   (time model, edit ops, proposals)
+│   ├── preview/
+│   ├── render/                     (ffmpeg orchestration)
+│   ├── assets/
+│   ├── queue/
+│   ├── workflow/
+│   ├── handoff/
+│   ├── desktop-integration/
+│   ├── policy/                     (permissions, budget, egress)
+│   ├── mcp-gateway/
+│   ├── mcp-bridge/                 (acs-mcp.exe)
+│   ├── knowledge-files/            (markdown, frontmatter, vault watcher)
+│   ├── plugin-host/                (wasm)
+│   └── event-bus/
+│
+├── python/
+│   └── ai-worker/
+│       └── src/ai_worker/
+│           ├── rpc/                (pipe client, job lease loop)
+│           ├── contracts/          (generated)
+│           ├── providers/
+│           ├── agents/
+│           ├── context/
+│           ├── validators/
+│           ├── knowledge/          (indexer, retriever, thai segmentation)
+│           └── services/
+│
+├── packages/
+│   ├── contracts/                  (JSON Schema — SINGLE SOURCE OF TRUTH)
+│   ├── ui/
+│   └── plugin-sdk/
+│
+├── plugins/builtin/
+├── migrations/
+│   ├── app/
+│   └── project/
+├── docs/
+│   ├── architecture/ contracts/ database/ security/ workflows/
+│   ├── adr/
+│   └── development/                (รวม AI-assisted development process)
+├── tests/
+│   ├── integration/ e2e/ performance/ security/
+│   └── fixtures/                   (media samples, thai text corpus)
+├── scripts/
+├── CLAUDE.md
+└── .claude/
+    ├── agents/
+    └── rules/
+```
+
+---
+
+# 17. Development Process
+
+รายละเอียด AI-assisted Development (Roles, Rules, Responsibilities) ย้ายไปที่ `docs/development/ai-assisted-development.md` และสรุปกฎสำคัญไว้ใน `CLAUDE.md`
+
+กฎที่ต้องคงไว้:
+
+1. อ่าน Architecture, Contracts, Data Ownership Matrix ก่อนแก้โค้ด
+2. ห้ามเปลี่ยน Contract โดยไม่มี Impact Analysis + ADR (ถ้าเป็น Breaking Change)
+3. ทุก Database Change ต้องมี Migration + Test
+4. ห้ามใช้ Mock แทน Integration จริงแล้วรายงานว่าเสร็จ
+5. Placeholder ต้องมี `TODO(issue-id)` และแสดงใน Feature Status
+6. ทดสอบ Failure Recovery สำหรับทุก Module ที่ถือ State
+
+---
+
+# 18. Development Roadmap
+
+## M0 — Technical Spikes (ลดความเสี่ยงก่อน)
+
+- Preview Engine Prototype (เทียบ Option A/B/C ตาม §4.4)
+- Tauri ↔ Rust ↔ Python Sidecar ผ่าน Named Pipe + Packaging ทดลองบน Windows สะอาด
+- MCP Bridge ↔ Claude Desktop (หรือ Client อื่นหนึ่งตัว) end-to-end: เรียก Tool ได้จริง
+- Thai FTS Prototype
+- Contract Codegen Pipeline (Schema → Rust/Python/TS) ใน CI
+
+Exit Criteria: มี ADR-001 ถึง ADR-006 ที่ตัดสินจากผล Spike พร้อมตัวเลข
+
+## M1 — Foundation
+
+Tauri + React, Rust Core, Storage (app.db/project.db), Workspace, Project Package, Asset Import + Metadata, Media Preview (single clip), Autosave, Crash Recovery, Basic Permission Engine, Job Queue, Logging/Tracing, i18n
+
+Exit Criteria: เปิด/สร้าง/ปิด Project ได้, Kill Process ระหว่างแก้ไขแล้วเปิดใหม่ข้อมูลไม่หาย (ทดสอบอัตโนมัติ)
+
+## M2 — Vertical Slice: AI-assisted Video (สิ่งที่พิสูจน์คุณค่าเร็วที่สุด)
+
+- Timeline แบบพื้นฐาน (Video/Audio/Subtitle Tracks, Trim/Split/Move, Undo/Redo)
+- AI Provider Hub (2 Providers) + Cost Tracking
+- Workflow สำเร็จรูป 1 ตัว: สคริปต์ → TTS → ประกอบ Timeline (ผ่าน Edit Proposal) → ซับไตเติลภาษาไทย → Export MP4
+- Render Queue + Export
+
+Exit Criteria: ผู้ใช้สร้างวิดีโอจริง 1 ชิ้นจากหัวข้อ → MP4 ได้ภายในแอป โดยแก้ไขผลของ AI ได้
+
+## M3 — AI Ecosystem
+
+Agent Runtime, Workflow Engine เต็มรูปแบบ (Branch/Parallel/Loop/Approval), Service Registry, MCP Gateway + Bridge (Read Tools + Proposals), Context Packager, Result Validator, Budget/Egress Policy
+
+Exit Criteria: AI Desktop ภายนอกอ่าน Project และส่ง Edit Proposal ได้ผ่าน Permission; Workflow ที่ Crash ระหว่างทาง Resume ได้
+
+## M4 — Desktop Collaboration (Level 2)
+
+Desktop Integration Hub, Capability Probe, Handoff Manager, Client Adapters, Task Board, Handoff Inbox, Manual Handoff, MCP-pull Handoff, Artifact Comparison
+
+Exit Criteria: Workflow ที่มี Step ส่งงาน Client A → Validation → Client B → Validation → Timeline ทำงานจริงทั้งแบบ MCP และ Manual
+
+## M5 — Knowledge System
+
+Obsidian Integration, Internal KB, Memory Proposals, Hybrid Search (Thai), Context Retrieval, Conflict Detection
+
+Exit Criteria: AI ดึงข้อมูลจาก Knowledge Base ตาม Project Scope ได้, Thai Query Test Set ผ่านเกณฑ์ Recall ที่กำหนด
+
+## M6 — Production
+
+Plugin SDK (WASM), Advanced Editing (Transitions/Effects/Keyframes ครบ), OTIO Export, Vision Indexing, Security Review, Performance Optimization, Signed Installer + Auto-update, Backup/Restore, Documentation
+
+Exit Criteria: ติดตั้งบน Windows สะอาด, อัปเดต, Backup/Restore ได้, ผ่าน Security Review และ Performance Benchmark ทั้งหมด
+
+---
+
+# 19. Architecture Decision Records
+
+## Priority 1 — ต้องตัดสินก่อนเขียนโค้ด Production (M0)
+
+| ADR | Title |
+|---|---|
+| ADR-001 | Process Model & Rust/Python Boundary (รวม Data Ownership) |
+| ADR-002 | Database Layout (app.db + project.db) & Project Package Format |
+| ADR-003 | Timeline Data Model & Time Representation |
+| ADR-004 | Preview Engine |
+| ADR-005 | Contract Single Source of Truth & Codegen |
+| ADR-006 | IPC Transport (Named Pipe, Auth, Versioning) |
+
+## Priority 2 — ก่อน Milestone ที่เกี่ยวข้อง
+
+| ADR | Title |
+|---|---|
+| ADR-007 | Asset Storage Strategy |
+| ADR-008 | Durable Job Queue & Unified State Model |
+| ADR-009 | AI Provider Abstraction, Routing & Cost Control |
+| ADR-010 | Workflow Engine (DAG + Bounded Loop) |
+| ADR-011 | Permission & Policy Model (Capability Scopes, Egress) |
+| ADR-012 | MCP Gateway, Bridge & Transports |
+| ADR-013 | Desktop Client Integration: Capability Probe & Handoff Modes |
+| ADR-014 | Handoff Task Contract & State Machine |
+| ADR-015 | Artifact Transfer & Validation |
+| ADR-016 | Knowledge & Memory: Files as Source of Truth, Obsidian Write Policy |
+| ADR-017 | Thai Text Search & Rendering |
+| ADR-018 | Plugin Runtime & Security (WASM) |
+| ADR-019 | Python Runtime Distribution |
+| ADR-020 | FFmpeg Distribution, Licensing & Hardware Encoding |
+| ADR-021 | Installer, Code Signing & Auto-update |
+| ADR-022 | Observability (Logs, Tracing, Crash Reporting, Telemetry opt-in) |
+
+> ADR จาก v2.0 ที่ถูกรวม: Multi-Desktop AI Integration + Client Capability Registry + Manual/Automated Handoff → ADR-013; Cross-Client Task Handoff + Handoff Task Contract → ADR-014; Cross-Client Workflow Orchestration → ADR-010; Shared AI Workspace / Desktop Extension Packaging → ประเมินใน ADR-012/013
+
+ADR แต่ละฉบับต้องระบุ: Context, Decision, Alternatives, Consequences, Implementation Notes, **Status** (proposed/accepted/superseded) และ **Evidence** (ผล Spike / Benchmark)
+
+---
+
+# 20. Definition of Done
+
+Feature จะถือว่าเสร็จเมื่อ:
+
+- Implementation ใช้งานได้จริงผ่าน UI และ/หรือ API (ไม่ใช่แค่ UI แสดงผล)
+- Contract ผ่าน Validation และ Codegen ตรงกับ Schema
+- มี Unit Tests และ Integration Tests ตามความเหมาะสม
+- มี Error Handling (Error Code ตาม Taxonomy + ข้อความที่ผู้ใช้เข้าใจ)
+- มี Logging พร้อม Correlation ID
+- มี Documentation
+- ผ่าน Security Review ตามระดับความเสี่ยง
+- ผ่าน Acceptance Criteria
+- ไม่มี Critical Placeholder
+- มี Recovery Strategy สำหรับงานที่ถือข้อมูลสำคัญ (และมี Test)
+- ไม่ทำให้ Performance Benchmark ถดถอยเกินเกณฑ์
+
+---
+
+# 21. Final Architecture Rules
+
+1. Studio เป็นเจ้าของ Project และ Workflow
+2. **Rust Core เป็นผู้เขียนข้อมูลถาวรเพียงผู้เดียว**
+3. AI ทุกตัวทำงานผ่าน Contract
+4. Agent ห้ามแก้ไข Database หรือไฟล์โดยตรง
+5. AI Desktop ภายนอกเข้าถึงเฉพาะข้อมูลที่ได้รับอนุญาต (Scope + Egress Policy)
+6. Handoff Manager เป็นเจ้าของ Task Lifecycle; **มีเพียง Studio ที่ปิดงานเป็น completed ได้**
+7. Task ต้องมี Context Snapshot และ Base Revision
+8. Result ต้องผ่าน Validation ก่อนรับเข้าระบบ
+9. Timeline แก้ผ่าน Edit Proposal; Memory สร้างผ่าน Memory Proposal
+10. Asset ต้องผ่าน Asset Manager และมี Provenance
+11. Memory ต้องมี Source Reference
+12. Plugin ต้องมี Permission และ Sandbox
+13. Queue ต้องรองรับ Crash Recovery และห้ามเรียกเก็บเงินซ้ำจากการ Retry
+14. ระบบต้องทำงานได้แม้ไม่มี Desktop AI ภายนอก และแม้ไม่มี Internet (ฟีเจอร์ที่ไม่ใช้ AI)
+15. Client ที่ไม่รองรับ Local MCP ต้องมี Manual Handoff
+16. ห้ามผูก Architecture กับ AI Vendor รายใดรายหนึ่ง
+17. ห้ามแสดงสถานะที่ยังไม่ได้ตรวจสอบจริง
+
+---
+
+# 22. Product Success Criteria
+
+AI Content Studio จะถือว่าบรรลุเป้าหมายหลักเมื่อ:
+
+- ผู้ใช้สร้างวิดีโอตาม Primary Use Case ตั้งแต่หัวข้อจนถึงไฟล์ Export ได้ภายในแอปเดียว (วัดเวลาเทียบกับ Workflow เดิมของผู้ใช้)
+- ใช้ AI ได้อย่างน้อย 2 Provider และสลับได้โดยไม่ต้องแก้ Workflow
+- สร้าง Workflow ที่มี AI หลายตัวทำงานต่อเนื่องกันได้ และ Resume ได้หลัง Crash
+- เชื่อมต่อ AI Desktop ภายนอกผ่านช่องทางที่ Client รองรับได้ (อย่างน้อย 1 Client ผ่าน MCP และทุก Client ผ่าน Manual)
+- ส่ง Task และรับผลลัพธ์กลับพร้อม Validation ได้
+- เปรียบเทียบผลลัพธ์จาก AI หลายตัวได้
+- จัดการ Asset แบบ Hybrid ได้
+- ใช้ Obsidian และ Internal Knowledge Base ร่วมกันได้ รวมถึงค้นหาภาษาไทยได้ถูกต้อง
+- AI ใช้ Memory ระยะยาวโดยไม่ต้องส่งข้อมูลทั้งหมดทุกครั้ง
+- ระบบกู้คืนงานได้เมื่อเกิดความผิดพลาด
+- ผู้ใช้ควบคุมข้อมูล ค่าใช้จ่าย และสิทธิ์ของ AI ได้ และเห็นว่าข้อมูลใดถูกส่งออกไปที่ใด
+
+---
+
+# Appendix A — Open Questions (ต้องตอบก่อน Baseline)
+
+1. Primary Use Case และกลุ่มผู้ใช้คือใคร (§1.1)
+2. ผลิตภัณฑ์จะแจกจ่ายเชิงพาณิชย์หรือใช้ส่วนตัว (กระทบ FFmpeg/Codec Licensing, Code Signing)
+3. Reference Hardware จริงคืออะไร
+4. Client ใดบ้างที่ต้องรองรับผ่าน MCP ใน M4 — ต้องทำ Capability Probe กับเวอร์ชันปัจจุบันก่อนสัญญา
+5. Local ML (STT/Embedding) จำเป็นใน v1 หรือไม่ — ถ้าไม่ อาจพิจารณาตัด Python ออกจาก M1–M2 ทั้งหมด
+6. ต้องการ Export ไปยัง NLE อื่น (OTIO/FCPXML) ตั้งแต่เมื่อไร
+
+**END OF TECHNICAL ARCHITECTURE v2.1**
