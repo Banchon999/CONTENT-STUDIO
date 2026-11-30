@@ -1,8 +1,8 @@
 # AI Content Studio
-## Technical Architecture v2.2
+## Technical Architecture v2.3
 
 **Document Type:** Software Architecture Specification
-**Version:** 2.2 (revised from v2.1)
+**Version:** 2.3 (revised from v2.2)
 **Target Platform:** Windows 10/11 x64 Desktop
 **Usage:** Personal (ผู้ใช้คนเดียว, ไม่แจกจ่าย/ไม่ขาย)
 **Architecture:** Local-first, Modular, AI-native
@@ -13,7 +13,17 @@
 
 # 0. Change Log
 
-## 0.1 v2.1 → v2.2
+## 0.1 v2.2 → v2.3
+
+| # | การเปลี่ยนแปลง | เหตุผล |
+|---|---|---|
+| E1 | เพิ่ม **Hardware Profiles** (เครื่องมี NVIDIA / ไม่มี) และกฎการใช้ Project ข้าม 2 เครื่อง (§3.5) | ผู้ใช้มี 2 เครื่อง |
+| E2 | ย้าย Cache (Proxy/Thumbnail/Waveform) ออกจาก Project Package ไปเก็บต่อเครื่อง | ไม่ให้ Sync ไฟล์ที่สร้างใหม่ได้ข้ามเครื่อง |
+| E3 | เพิ่ม **Output Variants** (9:16 + 16:9 จาก Project เดียว) และ Preset ของ TikTok / Reels / Shorts / YouTube + Batch Export | รองรับทุกแพลตฟอร์ม |
+| E4 | เพิ่ม **TTS & Voice** (§4.15.1): Edge TTS เป็นหลัก, หลาย Provider, Fallback, Cache, Thai Text Normalization, Pronunciation Dictionary | เลือก Edge TTS เพราะฟรี |
+| E5 | ตัดสินใจ Client: **Claude Code เป็นหลัก** + Claude Desktop, **DeepSeek รันใน OpenCode** | เลือกตัวที่เข้ากันที่สุด |
+
+## 0.2 v2.1 → v2.2
 
 | # | การเปลี่ยนแปลง | เหตุผล |
 |---|---|---|
@@ -23,7 +33,7 @@
 | D4 | เพิ่ม Target Client Matrix (Claude, Antigravity, Cursor, Grok, ChatGPT, OpenCode, DeepSeek + Harness) และแยก Harness ออกจาก Model | คำตอบข้อ 4 |
 | D5 | เพิ่ม **Skill System** (§4.19) — รองรับรูปแบบ SKILL.md, Progressive Loading, แชร์ผ่าน MCP | คำขอเพิ่มเติม |
 
-## 0.2 v2.0 → v2.1
+## 0.3 v2.0 → v2.1
 
 | # | การเปลี่ยนแปลง | เหตุผล |
 |---|---|---|
@@ -84,11 +94,14 @@ Pipeline หลัก (ใช้ร่วมกันทั้ง A และ B)
 → ประกอบ Timeline อัตโนมัติ → ซับไตเติลไทย → ผู้ใช้ปรับแก้ → Export ตาม Platform Preset
 ```
 
+แพลตฟอร์มเป้าหมาย: **TikTok, Instagram Reels, YouTube Shorts (9:16) และ YouTube แนวนอน (16:9) ทั้งหมด**
+
 ผลต่อสถาปัตยกรรม:
 
 - Timeline ต้องมี **Scene Model** (ฉากของสคริปต์ผูกกับช่วงบน Timeline) เพื่อให้ AI ประกอบและแก้ได้ทีละฉาก (§4.3)
 - **Word-level Timing** เป็นข้อมูลหลัก (ใช้ทำซับไฮไลต์คำ และตัดภาพตามจังหวะพูด) → STT/Alignment เป็น Service สำคัญ ทั้งแบบ Cloud และ Local
-- Render Preset ต่อ Platform + Safe Zone Overlay (§4.5)
+- Render Preset ต่อ Platform + Safe Zone Overlay (§4.5) และ **Output Variants** 9:16 / 16:9 จาก Project เดียว (§4.3)
+- ต้องทำงานได้ทั้งบนเครื่องที่มีและไม่มี NVIDIA GPU (§3.5)
 - ความสามารถ NLE ขั้นสูง (Keyframe ซับซ้อน, Color Grading) ลดความสำคัญลง
 
 Feature ที่ไม่ช่วย Use Case A/B ให้เลื่อนไปหลัง M4
@@ -345,6 +358,40 @@ packages/contracts/  (JSON Schema, versioned)
 - Pin เวอร์ชัน FFmpeg และตรวจตอนเริ่มโปรแกรมว่ามี Encoder/Filter ที่ต้องใช้ครบ (libass, loudnorm ฯลฯ)
 - ⚠️ ถ้าวันหนึ่งจะแจกจ่ายหรือขาย ต้องทบทวน License, Codec Patent และ Code Signing ใหม่ (ADR-020/021)
 
+## 3.5 Hardware Profiles และการใช้ 2 เครื่อง
+
+ผู้ใช้มี 2 เครื่อง: **เครื่อง G** (มี NVIDIA GPU) และ **เครื่อง C** (ไม่มี NVIDIA)
+
+### Hardware Detection
+
+ตอนเริ่มโปรแกรม ระบบตรวจ GPU และ Encoder ที่ใช้ได้จริง (ทดลอง Encode สั้น ๆ ไม่ใช่ดูแค่ชื่อการ์ด) แล้วบันทึกเป็น **Machine Profile** ใน `app.db` ของเครื่องนั้น
+
+| งาน | เครื่อง G (NVIDIA) | เครื่อง C (ไม่มี NVIDIA) |
+|---|---|---|
+| Export H.264/HEVC | NVENC | Quick Sync (Intel) / AMF (AMD) ถ้ามี ไม่งั้นใช้ libx264 บน CPU (preset เร็ว) |
+| สร้าง Proxy | NVENC/NVDEC | QSV/AMF หรือ CPU และใช้ Proxy ความละเอียดต่ำลง |
+| ถอดเสียง (whisper) | GPU, ใช้โมเดลใหญ่ได้ | CPU + โมเดลเล็ก/Quantized หรือใช้ Cloud STT |
+| Preview | ปกติ | ใช้ Proxy เสมอ |
+
+- Render Preset **ไม่ผูกกับ Encoder** — Preset ระบุเป้าหมาย (Resolution, Bitrate, Codec) แล้วระบบเลือก Encoder ตาม Machine Profile
+- Setting ที่ผูกกับเครื่อง (Encoder, Path ของ FFmpeg/whisper, จำนวน Worker) เก็บใน `app.db` ของแต่ละเครื่อง ไม่อยู่ใน Project
+
+### การย้ายงานระหว่าง 2 เครื่อง
+
+แนวทางที่แนะนำ: เก็บ Projects / Skills / Knowledge / Global Library ไว้ใน **โฟลเดอร์ Sync** (เช่น OneDrive, Google Drive, Syncthing) เนื่องจากข้อมูลหลักทั้งหมดเป็นไฟล์อยู่แล้ว จึง Sync ได้ตรงไปตรงมา
+
+กฎเพื่อความปลอดภัยของข้อมูล:
+
+- **Project Lock:** เปิด Project แล้วสร้าง `project.lock` (Machine ID, เวลา, Heartbeat) ถ้าอีกเครื่องเปิด Project เดียวกันจะได้แบบ Read-only จนกว่า Lock จะถูกปล่อยหรือหมดอายุ
+- **ปิด Project ให้สะอาด:** ตอนปิดทำ WAL Checkpoint และสลับ Journal Mode ให้เหลือ `project.db` ไฟล์เดียว เพื่อไม่ให้บริการ Sync ส่งไฟล์ `-wal`/`-shm` ที่ยังไม่สมบูรณ์
+- ห้ามเปิด Project เดียวกันพร้อมกัน 2 เครื่อง ถ้าพบไฟล์ Conflict ของบริการ Sync (เช่น "conflicted copy") ต้องแจ้งเตือนผู้ใช้
+- **Cache ไม่ Sync:** Proxy, Thumbnail, Waveform เก็บที่ `%LOCALAPPDATA%/AIContentStudio/cache/<project_id>/` แต่ละเครื่องสร้างของตัวเอง
+- **Asset Path:** เก็บแบบ Relative ต่อ Project / Library Root ส่วน Linked External ที่อยู่นอกโฟลเดอร์ Sync จะเป็น Offline บนอีกเครื่อง → Relink ด้วย Hash หรือใช้คำสั่ง "Collect Files" ก่อนย้ายเครื่อง
+- **Secrets ไม่ Sync:** API Key อยู่ใน Windows Credential Manager ของแต่ละเครื่อง ต้องใส่ทั้ง 2 เครื่อง
+- `app.db` และ Knowledge Index สร้างแยกต่อเครื่อง (สร้างใหม่ได้จากไฟล์)
+
+ทางเลือกในอนาคต (ไม่อยู่ใน v1): ให้เครื่อง C ส่งงานหนัก (whisper, Render) ไปทำบนเครื่อง G ผ่าน LAN (Remote Worker) — ต้องมี ADR และ Security Review แยก เพราะต้องเปิด Network Service ซึ่งขัดกับหลักปัจจุบัน
+
 ---
 
 # 4. Core Modules
@@ -394,9 +441,10 @@ MyVideo.acsproj/
 ├── assets/               (Project Managed Assets)
 ├── snapshots/
 ├── knowledge/            (Project notes — Markdown)
-└── cache/                (proxies, thumbnails, waveforms — ลบได้, สร้างใหม่ได้)
+└── project.lock          (เครื่องที่กำลังเปิด Project — ดู §3.5)
 ```
 
+- Cache (Proxy / Thumbnail / Waveform) ไม่อยู่ใน Package — เก็บต่อเครื่องเพื่อไม่ให้ Sync ข้ามเครื่อง (§3.5)
 - Project มี `revision` (เพิ่มขึ้นทุก Commit) ใช้สำหรับ Optimistic Concurrency และ Edit Proposal
 - เปิด Project ที่ Schema Version เก่า → Migrate อัตโนมัติพร้อม Backup ก่อน Migrate
 - Project ต้องเปิดได้แม้ Global Asset บางไฟล์หาย (แสดงเป็น Offline Media)
@@ -423,6 +471,13 @@ MyVideo.acsproj/
 - AI แก้ไขได้ในระดับ Scene (เช่น "เปลี่ยนภาพฉากที่ 3", "ย่อฉากที่ 5 ให้สั้นลง") ผ่าน Edit Proposal
 - เมื่อสคริปต์ของ Scene เปลี่ยน ระบบรู้ว่าต้อง Regenerate อะไรบ้าง (TTS, Timing, Subtitle) โดยไม่กระทบ Scene อื่น
 - เก็บ **Word Timing** (คำ, เวลาเริ่ม/จบ) ต่อ Scene เพื่อใช้ทำซับไตเติลและการตัดภาพตามจังหวะพูด
+
+### Output Variants (หลายแพลตฟอร์มจาก Project เดียว)
+
+- Project หนึ่งมีได้หลาย Sequence Variant เช่น `vertical_9x16` (TikTok / Reels / Shorts) และ `horizontal_16x9` (YouTube) โดย **ใช้ Scene, เสียงพากย์ และ Word Timing ร่วมกัน**
+- แต่ละ Variant มี Framing ของภาพเอง (Crop / Pan / Scale ต่อ Clip), Layout ซับไตเติล และ Safe Zone ของตัวเอง
+- แก้ Scene ที่ใช้ร่วมกัน → ทุก Variant อัปเดตตาม; แก้ Framing → มีผลเฉพาะ Variant นั้น
+- AI ช่วย Reframe (หาจุดสนใจของภาพเมื่อแปลง 16:9 ↔ 9:16) ผ่าน Edit Proposal — เป็น Feature ใน M3 ขึ้นไป
 
 ### EditOperation
 
@@ -480,10 +535,20 @@ AI ห้ามแก้ Timeline โดยตรง ต้องส่ง Propo
 
 - Video / Audio Export, Proxy, Thumbnail, Waveform Generation
 - Batch Rendering, Render Queue, Presets, Progress, Cancellation
-- Hardware Encoding เมื่อมี (ตรวจจับ GPU)
+- เลือก Encoder อัตโนมัติตาม Machine Profile (NVENC / QSV / AMF / CPU) ดู §3.5
 - Render ทำงานใน FFmpeg Child Process แยกจาก UI; Render Graph สร้างจาก Timeline Model (Pure Function: Timeline → FFmpeg filtergraph / render plan)
 - Subtitle/Text ใช้ Renderer ที่รองรับ Complex Text Shaping (เช่น libass + HarfBuzz) และต้องมี Test สำหรับสระ/วรรณยุกต์ไทยซ้อน
-- **Platform Presets** (เก็บเป็นข้อมูลที่แก้ได้ ไม่ Hardcode): 9:16 1080×1920, 16:9 1920×1080, 1:1, 4:5 พร้อมข้อจำกัดความยาว/Bitrate
+- **Platform Presets** เก็บเป็นข้อมูลที่แก้ได้ ไม่ Hardcode เพราะแต่ละแพลตฟอร์มเปลี่ยนกฎบ่อย:
+
+  | Preset | สัดส่วน | Variant |
+  |---|---|---|
+  | TikTok | 9:16 | vertical |
+  | Instagram Reels | 9:16 | vertical |
+  | YouTube Shorts | 9:16 | vertical |
+  | YouTube (แนวนอน) | 16:9 | horizontal |
+
+  แต่ละ Preset เก็บ Resolution, FPS, Codec/Bitrate, Loudness Target, ความยาวสูงสุด และ Safe Zone พร้อมวันที่อัปเดตข้อมูล
+- **Batch Export:** สั่ง Export ทุกแพลตฟอร์มในครั้งเดียว ถ้า Preset หลายตัวมี Spec ตรงกัน Render ครั้งเดียวแล้วใช้ไฟล์ซ้ำ และเตือนเมื่อความยาวเกินข้อจำกัดของแพลตฟอร์ม
 - **Safe Zone Overlay** ใน Preview แสดงพื้นที่ที่ UI ของแต่ละแพลตฟอร์มบัง
 - **Subtitle Styles:** ไฮไลต์ทีละคำ (Karaoke) จาก Word Timing, ตัดบรรทัดภาษาไทยด้วย Word Segmentation (ห้ามตัดกลางคำ), จำกัดตัวอักษรต่อบรรทัด
 - **Audio:** Loudness Normalization (ตั้งค่าเป้าหมายได้ เช่น -14 LUFS), Ducking เพลงประกอบเมื่อมีเสียงพากย์
@@ -621,6 +686,45 @@ Result Validator
   ↓
 Asset Manager (+ Provenance)
 ```
+
+### 4.15.1 TTS & Voice
+
+**TTS Provider Abstraction** — ทุก Provider ประกาศ Capability:
+`voices` (ภาษา/เพศ/สไตล์), `ssml`, `rate/pitch/volume`, `word_timings` (yes / no / unreliable), `max_chars_per_request`, `cost`, `requires_internet`, `official_api`
+
+| Provider | บทบาท | หมายเหตุ |
+|---|---|---|
+| **Edge TTS** | **หลัก (ฟรี)** | มีเสียงไทยแบบ Neural (เช่น `th-TH-PremwadeeNeural`, `th-TH-NiwatNeural` — ต้องดึงรายชื่อจริงจาก Service) |
+| TTS API แบบเสียเงิน (เพิ่มได้หลายเจ้า) | สำรอง / คุณภาพสูง | ผ่าน Provider Adapter มาตรฐาน |
+| อัดเสียงเอง / Import ไฟล์เสียง | Optional | หา Word Timing ด้วย Alignment |
+
+**ข้อควรระวังของ Edge TTS:**
+
+- ไม่ใช่ API ทางการสำหรับนักพัฒนา (ใช้ผ่านไลบรารีชุมชน เช่น `edge-tts` ใน Python Worker) จึงอาจเปลี่ยน ใช้ไม่ได้ หรือถูกจำกัดได้ทุกเมื่อ ไม่มี SLA และผู้ใช้ต้องตรวจเงื่อนไขการใช้งานเอง
+- ต้องใช้ Internet
+- ดังนั้น:
+  - แยก Adapter เป็น Module เดียว มี Health Check
+  - มี Fallback Chain ที่ผู้ใช้กำหนดเอง (เช่น Edge TTS → Provider B)
+  - **ห้ามสลับเสียงแบบเงียบ** เพราะเสียงคนละคนในคลิปเดียวเป็นปัญหา: ต้องถามผู้ใช้ก่อน หรือสร้างเสียงใหม่ทั้งคลิปด้วยเสียงเดียวกัน
+  - จำกัด Concurrency ต่ำ + Backoff เพื่อไม่ให้ถูกบล็อก
+
+**Word Timing:**
+
+- ถ้า Provider ส่ง Word Boundary มาได้และแม่นยำกับภาษาไทย → ใช้ได้เลย (ต้องทดสอบใน M0)
+- ถ้าไม่ได้หรือไม่แม่น → ทำ Forced Alignment ด้วย STT กับไฟล์เสียง (รู้ข้อความอยู่แล้ว จึงแม่นกว่าการถอดเสียงเปล่า)
+
+**เตรียมข้อความภาษาไทยก่อนส่ง TTS:**
+
+- Normalization: ตัวเลข, วันที่, จำนวนเงิน, ไม้ยมก (ๆ), คำย่อ, คำภาษาอังกฤษ
+- **Pronunciation Dictionary** ระดับ Project และ Global (ชื่อเฉพาะ, ชื่อแบรนด์) — แทนข้อความ หรือใช้ SSML ถ้า Provider รองรับ
+- แบ่งข้อความตาม Scene/ประโยคให้ไม่เกิน `max_chars_per_request` และตัดที่ขอบคำ (ICU Segmenter)
+
+**Cache & Regenerate:**
+
+- ไฟล์เสียงที่สร้างแล้วเก็บเป็น **Asset ใน Project** (มี Provenance: Provider, Voice, Params, Text Hash) ไม่ใช่ Cache ชั่วคราว เพราะสร้างซ้ำอาจได้ผลต่างเดิมหรือบริการอาจใช้ไม่ได้
+- Key = hash(ข้อความที่ Normalize แล้ว + Provider + Voice + Params) → ข้อความไม่เปลี่ยนก็ไม่สร้างใหม่
+- แก้สคริปต์ฉากไหน สร้างเสียงใหม่เฉพาะฉากนั้น (Scene Model)
+- **Voice Profile ต่อ Project** (Provider + Voice + Rate + Pitch) เพื่อให้เสียงทั้งคลิปเป็นเสียงเดียวกัน
 
 ## 4.16 Memory & Knowledge Engine (รวม Obsidian)
 
@@ -917,21 +1021,31 @@ Client Record จึงมีทั้ง `harness` และ `model_label` เ�
 
 | Client | ประเภท | ช่องทางที่คาดว่าใช้ได้ (**ต้อง Probe ยืนยัน**) | Handoff Mode เริ่มต้น |
 |---|---|---|---|
+| **Claude Code (หลัก)** | Agent (CLI) | Local MCP (STDIO / HTTP), SKILL.md | `mcp_pull` |
 | Claude Desktop | Chat App | Local MCP (STDIO) | `mcp_pull` |
-| Claude Code | Agent (CLI) | Local MCP (STDIO / HTTP) | `mcp_pull` |
 | Cursor | Agent (IDE) | Local MCP | `mcp_pull` |
 | Antigravity | Agent (IDE) | Local MCP (ตรวจตามเวอร์ชัน) | `mcp_pull` |
 | OpenCode | Agent (CLI/TUI) | Local MCP | `mcp_pull` |
 | ChatGPT Desktop | Chat App | คาดว่าเน้น Remote MCP (ต้องเข้าถึงผ่าน HTTPS) ซึ่งขัดกับหลัก No Public Server | `manual` (ถ้าใช้ Codex CLI อาจใช้ `mcp_pull` ได้) |
 | Grok | Chat App | ยังไม่ทราบว่ามี Local MCP | `manual` |
-| DeepSeek + Harness | Model ใน Harness | ขึ้นกับ Harness (เช่น รันใน OpenCode หรือ Claude Code ก็ใช้ MCP ของ Harness นั้น) | ตาม Harness |
+| **DeepSeek ใน OpenCode** | Model ใน Harness | ใช้ Local MCP ของ OpenCode | `mcp_pull` |
 
 ข้อสังเกต:
 
 - **Agent-type Clients** (Claude Code, Cursor, Antigravity, OpenCode) สั่งครั้งเดียวแล้วทำวนเองได้ (list → claim → ทำงาน → submit) เหมาะกับ Handoff มากที่สุด ส่วน **Chat Apps** มักต้องสั่งทีละ Task
 - Grok และ DeepSeek ใช้เป็น **API Provider** ใน AI Provider Hub ได้ด้วย (ทำงานอัตโนมัติเต็มรูปแบบโดยไม่ต้องผ่าน Desktop)
 - Client แต่ละตัวมีรูปแบบไฟล์ Config ของ MCP ต่างกัน Client Adapter ต้องมี **Config Installer** ที่เขียน Config ให้เมื่อผู้ใช้ยินยอม (พร้อม Backup ไฟล์เดิม) หรือแสดงวิธีตั้งค่าแบบคัดลอกได้
-- ลำดับการรองรับใน M4: Claude Desktop/Claude Code → Cursor → OpenCode (+DeepSeek) → Antigravity → ChatGPT/Grok (Manual)
+- ลำดับการรองรับใน M4: Claude Code → Claude Desktop → OpenCode + DeepSeek → Cursor → Antigravity → ChatGPT / Grok (Manual)
+
+**การตัดสินใจ (v2.3):**
+
+- **Claude:** รองรับทั้งคู่ โดยให้ **Claude Code เป็นหลัก** เพราะทำงานแบบ Agent วนรับงานเองได้ และรองรับทั้ง MCP และ SKILL.md ส่วน Claude Desktop ใช้กับงานคุยหรือระดมไอเดีย
+- **DeepSeek:** รันใน **OpenCode** เพราะ:
+  - รองรับหลาย Provider โดยตรง ตั้งค่า DeepSeek ได้โดยไม่ต้องหลอก Endpoint
+  - เป็น Agent ที่รองรับ Local MCP
+  - อยู่ในรายการ Client อยู่แล้ว จึงใช้ Bridge และ Config ชุดเดียวกัน
+  - ทางเลือกสำรอง: ให้ Claude Code ชี้ไปที่ Endpoint ของ DeepSeek ที่เข้ากันได้กับ Anthropic API (ต้องตรวจสอบ) — ใช้ได้ แต่บางฟีเจอร์ของ Claude Code อาจทำงานไม่ครบ
+- ทั้งสองตัวต้องผ่าน Capability Probe ใน M0
 
 ---
 
@@ -1004,7 +1118,7 @@ Tool ทุกตัว: ตรวจ Permission + Project Scope, มี Input/O
 
 เปิดใช้: WAL, Foreign Keys, Migrations (ต่อไฟล์), Explicit Indexes, FTS5, sqlite-vec (optional), `busy_timeout`
 
-> ระวัง: WAL บน Network Drive / Cloud Sync Folder ไม่ปลอดภัย — ถ้า Project อยู่ใน OneDrive/Dropbox ต้องเตือนผู้ใช้ หรือเปิดในโหมด Copy-local
+> ระวัง: เปิด SQLite (WAL) ผ่าน Network Drive ไม่ปลอดภัย ส่วน Project ใน Cloud Sync Folder ใช้ได้เฉพาะภายใต้กฎ §3.5 (Lock + Checkpoint ตอนปิด + ไม่เปิดพร้อมกัน 2 เครื่อง)
 
 ## 7.2 Core Tables
 
@@ -1031,6 +1145,8 @@ schema_migrations
 project_meta, project_settings, project_revisions, project_snapshots
 timelines, tracks, clips, effects, keyframes
 scenes, scene_word_timings
+output_variants
+voice_profiles, tts_renders, pronunciation_entries
 project_skill_pins
 edit_operations, edit_groups, edit_proposals
 assets, asset_references, asset_locations, asset_provenance
@@ -1226,7 +1342,7 @@ AI Provider / Desktop Handoff
 | Project Assets | `<project>.acsproj/assets/` |
 | External | เก็บเป็น Reference (Path + Hash + Size + mtime) |
 | Snapshots | `<project>.acsproj/snapshots/` |
-| Cache (Proxy/Thumbnail/Waveform) | `<project>.acsproj/cache/` — ลบได้ สร้างใหม่ได้ |
+| Cache (Proxy/Thumbnail/Waveform) | `%LOCALAPPDATA%/AIContentStudio/cache/<project_id>/` — ต่อเครื่อง, ลบได้, สร้างใหม่ได้ |
 
 - SHA-256 สำหรับ Duplicate Detection (คำนวณใน Background)
 - External Asset ที่หาย: ค้นหาใหม่ด้วย Hash/ชื่อไฟล์ (Relink)
@@ -1370,7 +1486,12 @@ Garbage Collection ต้องตรวจ: Active Project References, Workflow
 
 # 15. Performance Requirements
 
-Reference Hardware (ต้องระบุจริง) เช่น: CPU 6-core รุ่นปี 2021+, RAM 16 GB, SSD NVMe, GPU ที่มี Hardware Encoder, Windows 11
+Reference Hardware มี 2 Profile (ต้องใส่สเปกจริง):
+
+- **Profile G:** เครื่องที่มี NVIDIA GPU
+- **Profile C:** เครื่องที่ไม่มี NVIDIA (CPU / การ์ดจอออนบอร์ด)
+
+ค่าในตารางเป็นของ Profile G เว้นแต่จะระบุไว้ Profile C ต้องผ่านทุกข้อโดยใช้ Proxy ยกเว้นค่า Export และถอดเสียงที่แยกไว้
 
 | Metric | Target |
 |---|---|
@@ -1382,7 +1503,11 @@ Reference Hardware (ต้องระบุจริง) เช่น: CPU 6-co
 | Scrub to Frame (proxy) P95 | < 150 ms |
 | Playback 1080p30, 3V+2A tracks (proxy) | dropped frames < 1% |
 | Playback 1080×1920 (9:16) 30fps, 3V+2A + Subtitle (proxy) | dropped frames < 1% |
-| Export คลิปสั้น 60 วินาที 1080×1920 (Hardware Encoder) | ≤ 45 s |
+| Export คลิปสั้น 60 วินาที 1080×1920 — Profile G (NVENC) | ≤ 45 s |
+| Export คลิปสั้น 60 วินาที 1080×1920 — Profile C | ≤ 3 นาที |
+| ถอดเสียง/Alignment เสียง 60 วินาที — Profile G | ≤ 15 s |
+| ถอดเสียง/Alignment เสียง 60 วินาที — Profile C | ≤ 90 s (หรือใช้ Cloud STT) |
+| สร้างเสียง TTS สคริปต์ 60 วินาที (Edge TTS) | ≤ 20 s |
 | Asset Search P95 (10k assets) | < 300 ms |
 | Knowledge Search P95 (10k notes) | < 500 ms |
 | Autosave | ≤ 1 s after idle, ไม่ทำให้ UI กระตุก |
@@ -1494,6 +1619,10 @@ ai-content-studio/
 - MCP Bridge ↔ Claude Desktop (หรือ Client อื่นหนึ่งตัว) end-to-end: เรียก Tool ได้จริง
 - Thai FTS Prototype
 - Contract Codegen Pipeline (Schema → Rust/Python/TS) ใน CI
+- Edge TTS ภาษาไทย: คุณภาพเสียง, Word Boundary ใช้ได้หรือไม่, Rate Limit
+- whisper ภาษาไทยบนทั้ง 2 เครื่อง: ความแม่นยำ Word Timing และความเร็ว
+- Sync Project ระหว่าง 2 เครื่องผ่านโฟลเดอร์ Sync (Lock, Checkpoint, Conflict)
+- Capability Probe: Claude Code และ OpenCode + DeepSeek เรียก MCP Bridge ได้จริง
 
 Exit Criteria: มี ADR-001 ถึง ADR-006 ที่ตัดสินจากผล Spike พร้อมตัวเลข
 
@@ -1507,17 +1636,19 @@ Exit Criteria: เปิด/สร้าง/ปิด Project ได้, Kill Pr
 
 - Timeline พื้นฐาน + Scene Model (Video/Image/Audio/Subtitle Tracks, Trim/Split/Move, Undo/Redo)
 - AI Provider Hub (2 Providers เช่น Aggregator แบบ OpenRouter + Provider ตรง 1 ราย) + Cost Tracking
-- TTS (Cloud) + STT Word Timing (Cloud หรือ Local Option)
+- TTS: Edge TTS (หลัก) + TTS API อีก 1 ราย + Voice Profile + Pronunciation Dictionary
+- STT Word Timing / Alignment (Cloud หรือ Local Option)
+- Hardware Detection + การเลือก Encoder อัตโนมัติ
 - Workflow สำเร็จรูป: หัวข้อ → สคริปต์คลิปสั้น → TTS → Word Timing → ภาพประกอบต่อฉาก → ประกอบ Timeline (Edit Proposal) → ซับไตเติลไทยไฮไลต์คำ → Export 9:16
 - Platform Render Presets + Safe Zone Overlay
 - Skill พื้นฐาน (Instructions-only, Built-in 3–4 ตัว) ที่ Workflow Pin ได้
 - Render Queue + Export
 
-Exit Criteria: สร้างคลิปสั้น 9:16 ความยาว 60 วินาทีจากหัวข้อจนได้ MP4 ที่พร้อมอัปโหลด ภายในแอป และแก้ไขผลของ AI ได้ทีละฉาก
+Exit Criteria: สร้างคลิปสั้น 9:16 ความยาว 60 วินาทีจากหัวข้อจนได้ MP4 ที่พร้อมอัปโหลด ภายในแอป แก้ไขผลของ AI ได้ทีละฉาก และ Export ได้ทั้งบนเครื่อง G และเครื่อง C
 
 ## M3 — AI Ecosystem
 
-Agent Runtime, Workflow Engine เต็มรูปแบบ (Branch/Parallel/Loop/Approval), Service Registry, MCP Gateway + Bridge (Read Tools + Proposals + Skill Tools), Context Packager, Result Validator, Budget/Egress Policy, Skill System เต็มรูปแบบ (Editor, Import, Skill Proposal), Workflow สำหรับคลิปแนวเล่าเรื่อง (Use Case B), Local ML Pack (optional)
+Agent Runtime, Workflow Engine เต็มรูปแบบ (Branch/Parallel/Loop/Approval), Service Registry, MCP Gateway + Bridge (Read Tools + Proposals + Skill Tools), Context Packager, Result Validator, Budget/Egress Policy, Skill System เต็มรูปแบบ (Editor, Import, Skill Proposal), Workflow สำหรับคลิปแนวเล่าเรื่อง (Use Case B), Local ML Pack (optional), Output Variants 9:16 ↔ 16:9 + AI Reframe, Batch Export ทุกแพลตฟอร์ม
 
 Exit Criteria: AI Desktop ภายนอกอ่าน Project และส่ง Edit Proposal ได้ผ่าน Permission; Workflow ที่ Crash ระหว่างทาง Resume ได้
 
@@ -1575,7 +1706,9 @@ Exit Criteria: ติดตั้งบน Windows สะอาด, อัปเ
 | ADR-021 | Installer & Update (ใช้ส่วนตัว — ลดขอบเขต) |
 | ADR-022 | Observability (Logs, Tracing, Crash Reporting) |
 | ADR-023 | Skill System (Format, Loading, Versioning, Security, MCP Sharing) |
-| ADR-024 | Scene Model & Word Timing |
+| ADR-024 | Scene Model, Word Timing & Output Variants |
+| ADR-025 | Hardware Profiles & Multi-machine Project Sync |
+| ADR-026 | TTS Provider Abstraction (Edge TTS หลัก, Fallback, Cache) |
 
 > ADR จาก v2.0 ที่ถูกรวม: Multi-Desktop AI Integration + Client Capability Registry + Manual/Automated Handoff → ADR-013; Cross-Client Task Handoff + Handoff Task Contract → ADR-014; Cross-Client Workflow Orchestration → ADR-010; Shared AI Workspace / Desktop Extension Packaging → ประเมินใน ADR-012/013
 
@@ -1651,13 +1784,16 @@ AI Content Studio จะถือว่าบรรลุเป้าหมา�
 | 3 | Local ML | เป็นตัวเลือกเสริม (เช่น ถอดเสียง) | §3.3 Local ML Pack |
 | 4 | AI Desktop ที่ต้องรองรับ | Claude, Antigravity, Cursor, Grok, ChatGPT, OpenCode, DeepSeek + Harness | §5.6 |
 | 5 | ระบบ Skill | เพิ่ม | §4.19, §6 Skill Tools, ADR-023 |
+| 6 | การ์ดจอ | มี 2 เครื่อง: มี NVIDIA 1 เครื่อง ไม่มี 1 เครื่อง | §3.5, §15, ADR-025 |
+| 7 | แพลตฟอร์ม | TikTok, Reels, Shorts และ YouTube แนวนอน ทั้งหมด | §4.3 Output Variants, §4.5 Presets |
+| 8 | TTS | เลือกได้หลายเจ้า, Edge TTS เป็นหลัก (ฟรี) | §4.15.1, ADR-026 |
+| 9 | Claude / DeepSeek Harness | เลือกที่เข้ากันที่สุด → Claude Code (หลัก) + Claude Desktop, DeepSeek ใน OpenCode | §5.6 |
 
 # Appendix B — Open Questions
 
-1. Reference Hardware จริง (CPU / GPU / RAM) — โดยเฉพาะมี NVIDIA GPU ไหม (กระทบ whisper และ NVENC)
-2. แพลตฟอร์มเป้าหมายหลัก (TikTok / Reels / Shorts / YouTube แนวนอน)
-3. TTS ภาษาไทยจะใช้ Provider ไหน และจะอัดเสียงเองด้วยหรือไม่
-4. "Claude" หมายถึง Claude Desktop, Claude Code หรือทั้งคู่ และ "DeepSeek + Harness" ใช้ Harness ตัวไหน
-5. ยังต้องการ Export ไปยัง NLE อื่น (OTIO / FCPXML) หรือไม่
+1. เครื่องที่ไม่มี NVIDIA ใช้ CPU / การ์ดจอออนบอร์ดของ Intel หรือ AMD (กำหนดว่าใช้ Quick Sync หรือ AMF ได้ไหม)
+2. จะ Sync ระหว่าง 2 เครื่องด้วยอะไร (OneDrive / Google Drive / Syncthing / ฮาร์ดดิสก์ภายนอก)
+3. มี TTS แบบเสียเงินที่อยากใช้เป็นตัวสำรองไหม
+4. ยังต้องการ Export ไปยัง NLE อื่น (OTIO / FCPXML) หรือไม่
 
-**END OF TECHNICAL ARCHITECTURE v2.2**
+**END OF TECHNICAL ARCHITECTURE v2.3**
