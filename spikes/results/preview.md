@@ -19,6 +19,24 @@ GPU on G and C. Scrub P95 is already under 150 ms even here.
 Fixes made during the spike (they shape the real player): decode is pumped against the audio clock independently of
 rendering; late frames still advance the picture (no freeze on the first frame).
 
+### Windowed (non-headless) run — Chromium window on Xvfb, still no GPU
+
+Requested by the user to avoid headless-only conclusions. Screenshots: `preview-headed/linux-headed-9x16.png`,
+`preview-headed/desktop-shell-linux.png` (Tauri shell window showing "AI worker: พร้อมทำงาน").
+
+| Run (30 s, 30 seeks, VP9) | Orientation | Dropped | A/V drift max | Scrub P95 | Compose | rAF |
+|---|---|---|---|---|---|---|
+| 9:16 windowed | ✅ | 63.3 % | **0 ms** | 144.3 ms | **0.73 ms** | ~18 fps |
+| 16:9 windowed | ✅ | 59.7 % | **0 ms** | 116.6 ms | **0.68 ms** | ~19 fps |
+
+- **Bug found only in windowed mode:** every layer was drawn **upside down** (double Y flip in the shader). Fixed; the page
+  now runs a red-top/blue-bottom orientation self-check (`orientation_ok`) and throws on shader compile/link errors.
+  (An intermediate fix broke shader compilation and produced a black canvas that *looked* like 0.2 % dropped — the
+  screenshot caught it; the compile check now makes that impossible to miss.)
+- Decoding never falls behind (drift 0) and compositing costs < 1 ms; the drops come from the window refreshing at
+  ~18 fps on a GPU-less virtual display. Expect 60 fps on G and C.
+- Thai text drawn by the browser (canvas) shows all stacked tone marks correctly — unlike libass (Task 8).
+
 ## Option B — native decode, frames sent to the WebView over Tauri IPC
 
 Measured the deciding question: raw RGBA frames returned by a Tauri command (no JSON/base64) + WebGL upload.
