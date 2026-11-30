@@ -1,0 +1,8 @@
+{
+  "name": "preview-a-webcodecs",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "vite", "build": "vite build", "preview": "vite preview --port 4173 --strictPort" },
+  "dependencies": { "mp4box": "0.5.3" },
+  "devDependencies": { "typescript": "5.8.3", "vite": "6.3.5" }
+}

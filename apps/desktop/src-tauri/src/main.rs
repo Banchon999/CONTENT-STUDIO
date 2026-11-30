@@ -45,6 +45,39 @@ fn python_path() -> PathBuf {
     if cfg!(windows) { venv.join("Scripts/python.exe") } else { venv.join("bin/python") }
 }
 
+/// Preview spike B (M0): which benchmark the UI should run (`ACS_SPIKE=preview-b`), if any.
+#[tauri::command]
+fn spike_mode() -> Option<String> {
+    std::env::var("ACS_SPIKE").ok()
+}
+
+/// Preview spike B: a synthetic RGBA frame, returned as raw bytes (no JSON/base64) like a native decoder would.
+#[tauri::command]
+fn spike_frame(width: u32, height: u32, seq: u32) -> tauri::ipc::Response {
+    let mut buf = vec![0u8; (width * height * 4) as usize];
+    let shade = (seq % 255) as u8;
+    for (i, px) in buf.chunks_exact_mut(4).enumerate() {
+        px[0] = shade;
+        px[1] = (i % 255) as u8;
+        px[2] = 128;
+        px[3] = 255;
+    }
+    tauri::ipc::Response::new(buf)
+}
+
+/// Preview spike B: write the UI's result line (to ACS_STARTUP_LOG or stdout) and exit.
+#[tauri::command]
+fn spike_report(app: AppHandle, line: String) {
+    match std::env::var("ACS_STARTUP_LOG") {
+        Ok(path) => {
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).expect("log");
+            writeln!(f, "{line}").expect("write log");
+        }
+        Err(_) => println!("{line}"),
+    }
+    app.exit(0);
+}
+
 #[tauri::command]
 fn worker_status(state: tauri::State<'_, Arc<AppState>>) -> &'static str {
     status_name(&state.status.lock().unwrap())
@@ -97,7 +130,7 @@ fn main() {
 
     let app = tauri::Builder::default()
         .manage(state.clone())
-        .invoke_handler(tauri::generate_handler![worker_status, ui_ready])
+        .invoke_handler(tauri::generate_handler![worker_status, ui_ready, spike_mode, spike_frame, spike_report])
         .setup(|app| {
             let handle = app.handle().clone();
             let state: Arc<AppState> = app.state::<Arc<AppState>>().inner().clone();
