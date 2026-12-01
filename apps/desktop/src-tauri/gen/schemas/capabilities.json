@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Main window: only core events plus the app's own commands.","local":true,"windows":["main"],"permissions":["core:event:default"]}}
+{"default":{"identifier":"default","description":"Main window: core events, file/folder pickers, plus the app's own commands.","local":true,"windows":["main"],"permissions":["core:event:default","core:webview:default","dialog:allow-open","dialog:allow-save","dialog:allow-ask","dialog:allow-message"]}}

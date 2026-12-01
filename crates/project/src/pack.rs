@@ -322,6 +322,14 @@ fn target_dir(root: &Path, m: &PackManifest) -> (PathBuf, bool) {
     unreachable!()
 }
 
+/// Read a pack's manifest (project id, name, revision, lineage) without extracting anything.
+pub fn pack_info(pack_file: &Path) -> Result<PackManifest, PackError> {
+    let mut zip = ZipArchive::new(File::open(pack_file)?).map_err(|_| PackError::Truncated)?;
+    let mut m = read_pack_manifest(&mut zip)?;
+    m.file_name = pack_file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    Ok(m)
+}
+
 /// Extract and verify a pack into a fresh staging folder under `projects_root`.
 fn stage(pack_file: &Path, projects_root: &Path) -> Result<(PathBuf, PackManifest), PackError> {
     if pack_file.to_string_lossy().ends_with(".partial") {

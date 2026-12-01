@@ -168,6 +168,15 @@ impl Workspace {
         Ok(())
     }
 
+    /// Close every open project (each releases its lock). Errors are logged, not returned.
+    pub fn close_all(&mut self) {
+        for (s, pkg) in self.open.drain(..) {
+            if let Err(e) = pkg.close() {
+                tracing::warn!(project = %s.id, error = %e, "closing project failed");
+            }
+        }
+    }
+
     /// Open projects in tab order, with fresh revisions.
     pub fn open_projects(&self) -> Vec<ProjectSummary> {
         self.open

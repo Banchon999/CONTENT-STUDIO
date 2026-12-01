@@ -6,12 +6,14 @@ use tokio::sync::{watch, Mutex};
 
 use crate::supervisor::{Supervisor, WorkerSpec, WorkerStatus};
 
+type PidProbe = Arc<dyn Fn() -> Option<u32> + Send + Sync>;
+
 pub struct LazyWorker {
     spec: WorkerSpec,
     queue: Arc<Queue>,
     sup: Mutex<Option<Supervisor>>,
     status: std::sync::Mutex<Option<watch::Receiver<WorkerStatus>>>,
-    pid_probe: std::sync::Mutex<Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>>,
+    pid_probe: std::sync::Mutex<Option<PidProbe>>,
 }
 
 impl LazyWorker {

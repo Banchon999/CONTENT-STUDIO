@@ -9,6 +9,8 @@ ipc = { path = "../ipc" }
 queue = { path = "../queue" }
 storage = { path = "../storage" }
 project = { path = "../project" }
+assets = { path = "../assets" }
+render = { path = "../render" }
 serde.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "io-util"] }
@@ -20,4 +22,5 @@ tracing-appender = "0.2"
 regex = "1"
 
 [dev-dependencies]
+render = { path = "../render" }
 tempfile = "3"
