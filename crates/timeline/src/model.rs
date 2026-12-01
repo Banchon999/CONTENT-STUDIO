@@ -35,7 +35,7 @@ impl Clip {
 /// Comparable view of the timeline contents (excludes revision and undo history).
 pub type TimelineSnapshot = BTreeMap<ClipId, Clip>;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Timeline {
     clips: BTreeMap<ClipId, Clip>,
     revision: u64,
@@ -45,6 +45,24 @@ pub struct Timeline {
 impl Timeline {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Rebuild from a stored snapshot (undo history starts empty at the snapshot).
+    pub fn restore(snapshot: TimelineSnapshot, revision: u64) -> Timeline {
+        Timeline { clips: snapshot, revision, undo_stack: Vec::new() }
+    }
+
+    /// Ops that would revert the most recent group (what `undo` would apply next).
+    pub fn last_inverse(&self) -> Option<&[EditOp]> {
+        self.undo_stack.last().map(|v| v.as_slice())
+    }
+
+    /// Replay a journaled undo whose original edit predates the restored snapshot: apply its stored ops
+    /// as a new revision without touching the undo history.
+    pub fn replay_ops(&mut self, ops: &[EditOp]) -> Result<u64, EditError> {
+        self.apply_atomically(ops)?;
+        self.revision += 1;
+        Ok(self.revision)
     }
 
     pub fn revision(&self) -> u64 {

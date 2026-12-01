@@ -2,6 +2,7 @@
 mod hash;
 pub mod pack;
 pub mod package;
+pub mod timeline_store;
 
 pub use pack::{pack, unpack, ManifestEntry, PackError, PackManifest, PackOptions, UnpackOutcome};
 pub use package::{ProjectError, ProjectManifest, ProjectPackage};

@@ -5,7 +5,10 @@ use rusqlite::Connection;
 
 pub use rusqlite;
 
-const PROJECT_MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../../../migrations/project/0001_init.sql"))];
+const PROJECT_MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../../../migrations/project/0001_init.sql")),
+    (2, include_str!("../../../migrations/project/0002_timeline.sql")),
+];
 const APP_MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../../../migrations/app/0001_init.sql")),
     (2, include_str!("../../../migrations/app/0002_jobs.sql")),
@@ -45,7 +48,10 @@ fn migrate(conn: &mut Connection, migrations: &[(i64, &str)]) -> Result<(), Stor
 }
 
 pub fn open_project_db(path: &Path) -> Result<Connection, StorageError> {
-    open(path, PROJECT_MIGRATIONS)
+    let conn = open(path, PROJECT_MIGRATIONS)?;
+    // A committed edit must survive power loss, not only a process crash.
+    conn.pragma_update(None, "synchronous", "FULL")?;
+    Ok(conn)
 }
 
 pub fn open_app_db(path: &Path) -> Result<Connection, StorageError> {

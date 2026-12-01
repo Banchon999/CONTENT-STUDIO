@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 storage = { path = "../storage" }
+timeline = { path = "../timeline" }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -17,4 +18,5 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [dev-dependencies]
+timeline = { path = "../timeline" }
 tempfile = "3"

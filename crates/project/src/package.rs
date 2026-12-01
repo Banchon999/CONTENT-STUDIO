@@ -17,6 +17,12 @@ pub enum ProjectError {
     NotAProject(PathBuf),
     #[error("asset {0} not found")]
     AssetNotFound(String),
+    #[error("timeline {0} not found")]
+    TimelineNotFound(String),
+    #[error(transparent)]
+    Edit(#[from] timeline::EditError),
+    #[error("project data is damaged: {0}")]
+    Corrupt(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -40,6 +46,8 @@ pub struct ProjectPackage {
     dir: PathBuf,
     conn: Option<Connection>,
     _lock: File,
+    /// Timelines loaded for editing (kept in sync with the journal).
+    pub(crate) timelines: std::collections::HashMap<String, timeline::Timeline>,
 }
 
 pub(crate) fn now() -> String {
@@ -94,7 +102,7 @@ impl ProjectPackage {
         read_manifest(dir)?;
         let lock = lock(dir)?;
         let conn = storage::open_project_db(&dir.join("project.db"))?;
-        Ok(Self { dir: dir.to_path_buf(), conn: Some(conn), _lock: lock })
+        Ok(Self { dir: dir.to_path_buf(), conn: Some(conn), _lock: lock, timelines: Default::default() })
     }
 
     pub fn dir(&self) -> &Path {
