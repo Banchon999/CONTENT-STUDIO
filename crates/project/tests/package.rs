@@ -41,3 +41,18 @@ fn revision_increments_per_commit() {
     assert_eq!(p.commit_revision("b").unwrap(), 2);
     p.close().unwrap();
 }
+
+#[test]
+fn leftover_partial_imports_are_removed_when_the_project_opens() {
+    let t = tempfile::tempdir().unwrap();
+    let p = ProjectPackage::create(t.path(), "p").unwrap();
+    let dir = p.dir().to_path_buf();
+    p.close().unwrap();
+    // The app was killed while copying an import: the .part file has no asset row.
+    std::fs::write(dir.join("assets").join("คลิป.mp4.part"), b"half a file").unwrap();
+    std::fs::write(dir.join("assets").join("keep.mp4"), b"x").unwrap();
+    let p = ProjectPackage::open(&dir).unwrap();
+    assert!(!dir.join("assets").join("คลิป.mp4.part").exists());
+    assert!(dir.join("assets").join("keep.mp4").exists(), "only .part files are swept");
+    p.close().unwrap();
+}

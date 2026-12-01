@@ -76,6 +76,18 @@ pub fn safe_name(name: &str) -> String {
     out
 }
 
+/// Remove `assets/*.part` left by an import that was interrupted (the app was killed mid-copy). Such a
+/// file never got an asset row. Runs while the project lock is held, so no import is in progress.
+fn sweep_partial_imports(assets: &Path) {
+    let Ok(entries) = fs::read_dir(assets) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_file() && p.extension().is_some_and(|x| x == "part") {
+            let _ = fs::remove_file(&p);
+        }
+    }
+}
+
 pub(crate) fn lock(dir: &Path) -> Result<File, ProjectError> {
     let f = File::options().create(true).truncate(false).write(true).open(dir.join("project.lock"))?;
     match f.try_lock() {
@@ -119,6 +131,7 @@ impl ProjectPackage {
         read_manifest(dir)?;
         let lock = lock(dir)?;
         let conn = storage::open_project_db(&dir.join("project.db"))?;
+        sweep_partial_imports(&dir.join("assets"));
         Ok(Self { dir: dir.to_path_buf(), conn: Some(conn), _lock: lock, timelines: Default::default() })
     }
 
