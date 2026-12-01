@@ -81,10 +81,22 @@ struct Studio {
     gateway: Gateway,
 }
 
+const PROJECT: &str = "01JDQ8Z3K4M5N6P7Q8R9S0T1V3";
+
 async fn studio() -> Studio {
+    studio_with(true).await
+}
+
+async fn studio_with(granted: bool) -> Studio {
     let dir = tempfile::tempdir().unwrap();
     let registry = ClientRegistry::open(&dir.path().join("app.db")).unwrap();
     let token = registry.register("claude_code", "Claude Code", "claude_code", None).unwrap();
+    if granted {
+        let policy = policy::Policy::open(&dir.path().join("app.db")).unwrap();
+        let me = policy::Principal::Client("claude_code".into());
+        policy.grant(&me, &format!("project:{PROJECT}:read")).unwrap();
+        policy.grant(&me, &format!("project:{PROJECT}:handoff")).unwrap();
+    }
     let project_db = dir.path().join("project.db");
     let store = HandoffStore::open(&project_db).unwrap();
     let task: Value =
@@ -94,7 +106,7 @@ async fn studio() -> Studio {
     let gateway = Gateway::start(GatewayConfig {
         address: address.clone(),
         registry_db: dir.path().join("app.db"),
-        projects: vec![ProjectEntry { id: "01JDQ8Z3K4M5N6P7Q8R9S0T1V3".into(), name: "คลิปทดสอบ".into(), db_path: project_db }],
+        projects: vec![ProjectEntry { id: PROJECT.into(), name: "คลิปทดสอบ".into(), db_path: project_db }],
     })
     .await
     .unwrap();
@@ -176,6 +188,26 @@ async fn registered_client_can_list_claim_and_submit() {
     let (err, text) = c.call("handoff_submit_result", json!({"task_id": TASK_ID, "result": good})).await;
     assert!(!err, "{text}");
     assert_eq!(s.store.status(TASK_ID).unwrap(), "submitted");
+    s.gateway.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn client_without_grant_sees_no_projects_and_cannot_claim() {
+    let s = studio_with(false).await;
+    let mut c = McpClient::spawn(&s.address, &s.token);
+    c.init().await;
+    let (err, text) = c.call("project_list", json!({})).await;
+    assert!(!err, "{text}");
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), json!([]));
+    let (err, text) = c.call("handoff_list_assigned_tasks", json!({})).await;
+    assert!(!err && serde_json::from_str::<Value>(&text).unwrap() == json!([]), "{text}");
+    for tool in ["handoff_get_task", "handoff_claim_task"] {
+        let (err, text) = c.call(tool, json!({"task_id": TASK_ID})).await;
+        assert!(err && text.contains("Permission denied"), "{tool}: {text}");
+    }
+    let (err, text) = c.call("handoff_submit_result", json!({"task_id": TASK_ID, "result": {}})).await;
+    assert!(err && text.contains(&format!("Permission denied: project:{PROJECT}:handoff")), "{text}");
+    assert_eq!(s.store.status(TASK_ID).unwrap(), "ready_for_handoff");
     s.gateway.shutdown().await;
 }
 

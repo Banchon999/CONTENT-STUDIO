@@ -62,10 +62,14 @@ fn config_text(client: &str, bridge: &str, token: &str) -> String {
 fn setup(data: &Path, bridge: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     std::fs::create_dir_all(data.join("mcp-configs"))?;
     let registry = ClientRegistry::open(&data.join("app.db"))?;
+    let policy = policy::Policy::open(&data.join("app.db"))?;
     let store = HandoffStore::open(&data.join("project.db"))?;
     let template: Value = serde_json::from_str(SAMPLE_TASK)?;
     for (id, name, harness, model) in PROBE_CLIENTS {
         let token = registry.register(id, name, harness, *model)?;
+        let who = policy::Principal::Client(id.to_string());
+        policy.grant(&who, &format!("project:{PROJECT_ID}:read"))?;
+        policy.grant(&who, &format!("project:{PROJECT_ID}:handoff"))?;
         std::fs::write(data.join("mcp-configs").join(format!("{id}.txt")), config_text(id, bridge, &token))?;
         let mut task = template.clone();
         task["task_id"] = Value::String(ulid::Ulid::new().to_string());

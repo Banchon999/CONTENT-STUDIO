@@ -1,0 +1,13 @@
+[package]
+name = "policy"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+storage = { path = "../storage" }
+serde_json.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+tempfile = "3"

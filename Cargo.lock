@@ -2272,6 +2272,7 @@ version = "0.1.0"
 dependencies = [
  "ipc",
  "mcp-gateway",
+ "policy",
  "serde_json",
  "storage",
  "tempfile",
@@ -2286,6 +2287,7 @@ dependencies = [
  "hex",
  "ipc",
  "jsonschema",
+ "policy",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2881,6 +2883,16 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "policy"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde_json",
+ "storage",
+ "tempfile",
 ]
 
 [[package]]

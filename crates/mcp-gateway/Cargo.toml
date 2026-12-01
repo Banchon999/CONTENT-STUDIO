@@ -11,6 +11,7 @@ path = "src/bin/acs-studio-dev.rs"
 [dependencies]
 ipc = { path = "../ipc" }
 storage = { path = "../storage" }
+policy = { path = "../policy" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
 serde.workspace = true
 serde_json.workspace = true

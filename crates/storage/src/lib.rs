@@ -13,6 +13,7 @@ const PROJECT_MIGRATIONS: &[(i64, &str)] = &[
 const APP_MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../../../migrations/app/0001_init.sql")),
     (2, include_str!("../../../migrations/app/0002_jobs.sql")),
+    (3, include_str!("../../../migrations/app/0003_grants.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

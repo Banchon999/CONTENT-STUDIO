@@ -15,6 +15,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 mcp-gateway = { path = "../mcp-gateway" }
+policy = { path = "../policy" }
 storage = { path = "../storage" }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time"] }

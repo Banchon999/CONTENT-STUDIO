@@ -7,12 +7,15 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use policy::{Decision, Policy, Principal};
+
 use crate::{ClientRegistry, Contracts, HandoffError, HandoffStore};
 
 pub const NOT_FOUND: i64 = -32021;
 pub const ALREADY_CLAIMED: i64 = -32020;
 pub const INVALID_RESULT: i64 = -32022;
 pub const NOT_CLAIMED: i64 = -32023;
+pub const PERMISSION_DENIED: i64 = -32030;
 
 #[derive(Debug, Clone)]
 pub struct ProjectEntry {
@@ -29,6 +32,7 @@ pub struct GatewayConfig {
 
 struct Shared {
     registry: ClientRegistry,
+    policy: Policy,
     projects: Vec<(ProjectEntry, HandoffStore)>,
 }
 
@@ -49,30 +53,42 @@ fn handoff_err(e: HandoffError) -> (i64, String) {
 }
 
 impl Shared {
-    fn store_for(&self, task_id: &str) -> Result<&HandoffStore, (i64, String)> {
-        self.projects
+    /// The store holding `task_id`, after checking `project:<id>:<right>` for `client` (audited).
+    fn store_for(&self, client: &str, task_id: &str, right: &str, action: &str) -> Result<&HandoffStore, (i64, String)> {
+        let (entry, store) = self
+            .projects
             .iter()
-            .map(|(_, s)| s)
-            .find(|s| s.contains(task_id))
-            .ok_or_else(|| handoff_err(HandoffError::NotFound))
+            .find(|(_, s)| s.contains(task_id))
+            .ok_or_else(|| handoff_err(HandoffError::NotFound))?;
+        let scope = format!("project:{}:{right}", entry.id);
+        match self.policy.check_and_audit(&Principal::Client(client.to_string()), &scope, action) {
+            Decision::Allow => Ok(store),
+            _ => Err((PERMISSION_DENIED, format!("Permission denied: {scope}"))),
+        }
+    }
+
+    /// Projects this client may read.
+    fn readable(&self, client: &str) -> impl Iterator<Item = &(ProjectEntry, HandoffStore)> {
+        let me = Principal::Client(client.to_string());
+        self.projects.iter().filter(move |(e, _)| self.policy.check(&me, &format!("project:{}:read", e.id)) == Decision::Allow)
     }
 
     fn dispatch(&self, client: &str, method: &str, p: &Value) -> Result<Value, (i64, String)> {
         let task_id = || p.get("task_id").and_then(Value::as_str).ok_or((-32602, "missing task_id".to_string()));
         match method {
-            "project.list" => Ok(Value::Array(
-                self.projects.iter().map(|(e, _)| json!({"project_id": e.id, "name": e.name})).collect(),
-            )),
+            "project.list" => {
+                Ok(Value::Array(self.readable(client).map(|(e, _)| json!({"project_id": e.id, "name": e.name})).collect()))
+            }
             "handoff.list_assigned_tasks" => {
                 let mut all = Vec::new();
-                for (_, s) in &self.projects {
+                for (_, s) in self.readable(client) {
                     all.extend(s.list_assigned(client).map_err(handoff_err)?);
                 }
                 Ok(Value::Array(all))
             }
             "handoff.get_task" => {
                 let id = task_id()?;
-                let mut task = self.store_for(id)?.get(id, client).map_err(handoff_err)?;
+                let mut task = self.store_for(client, id, "read", method)?.get(id, client).map_err(handoff_err)?;
                 if let Some(schema) = task["expected_output"]["schema_ref"].as_str().and_then(|r| Contracts::global().schema_json(r)) {
                     task["expected_output_schema"] = schema;
                 }
@@ -80,13 +96,13 @@ impl Shared {
             }
             "handoff.claim_task" => {
                 let id = task_id()?;
-                self.store_for(id)?.claim(id, client).map_err(handoff_err)?;
+                self.store_for(client, id, "handoff", method)?.claim(id, client).map_err(handoff_err)?;
                 Ok(json!({"task_id": id, "status": "claimed"}))
             }
             "handoff.submit_result" => {
                 let id = task_id()?;
                 let result = p.get("result").cloned().unwrap_or(Value::Null);
-                self.store_for(id)?.submit_result(id, client, &result).map_err(handoff_err)?;
+                self.store_for(client, id, "handoff", method)?.submit_result(id, client, &result).map_err(handoff_err)?;
                 Ok(json!({"task_id": id, "status": "submitted"}))
             }
             "skill.list" => Ok(json!([])),
@@ -118,12 +134,13 @@ async fn serve(mut conn: Connection, shared: Arc<Shared>) {
 impl Gateway {
     pub async fn start(cfg: GatewayConfig) -> Result<Gateway, Box<dyn std::error::Error + Send + Sync>> {
         let registry = ClientRegistry::open(&cfg.registry_db)?;
+        let policy = Policy::open(&cfg.registry_db)?;
         let mut projects = Vec::new();
         for e in cfg.projects {
             let store = HandoffStore::open(&e.db_path)?;
             projects.push((e, store));
         }
-        let shared = Arc::new(Shared { registry, projects });
+        let shared = Arc::new(Shared { registry, policy, projects });
         // The token in ServerConfig is unused here: gateway peers authenticate with per-client tokens.
         let server_cfg = ServerConfig {
             address: cfg.address,
