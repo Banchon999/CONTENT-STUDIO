@@ -377,23 +377,24 @@ pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, P
     }
 
     let decision = (|| -> Result<UnpackOutcome, PackError> {
+        // The project stays locked (open) for the whole lineage check. It is closed right before the
+        // swap because Windows cannot rename a folder that has an open file inside; for the same reason
+        // the first rename fails (and nothing changes) if anyone opens the project in that instant.
         let local = ProjectPackage::open(&target)?;
         let points = local.sync_points()?;
         let (rev, synced) = (local.revision()?, local.last_sync_revision()?);
-        local.close()?;
-        if points.iter().any(|(id, _)| *id == m.sync_id) {
-            return Ok(UnpackOutcome::UpToDate { path: target.clone() });
-        }
+        let up_to_date = points.iter().any(|(id, _)| *id == m.sync_id);
         // Fast-forward when nothing changed locally since a sync point that the pack also contains.
         // (Any such point, not only the last: an unedited re-pack or a crash mid-pack adds extra local points.)
         let clean = rev == synced;
         let descends = points.iter().any(|(id, r)| *r == rev && m.lineage.contains(id));
+        local.close()?;
+        if up_to_date {
+            return Ok(UnpackOutcome::UpToDate { path: target.clone() });
+        }
         if !(clean && descends) {
             return Ok(UnpackOutcome::Diverged { local_revision: rev, pack_revision: m.revision });
         }
-        // Keep the project locked until the swap is done so no one opens it half-way through.
-        // Only the lock file is open, which the directory rename tolerates.
-        let lock = crate::package::lock(&target)?;
         let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S%.3f");
         let backup = target.with_file_name(format!(
             "{}.backup-{stamp}",
@@ -403,7 +404,6 @@ pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, P
         fail_swap_hook(projects_root, &temp);
         if let Err(e) = fs::rename(&temp, &target) {
             let restored = fs::rename(&backup, &target);
-            drop(lock);
             return Err(match restored {
                 Ok(()) => e.into(),
                 Err(r) => io::Error::other(format!(
@@ -413,7 +413,6 @@ pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, P
                 .into(),
             });
         }
-        drop(lock);
         Ok(UnpackOutcome::Replaced { path: target.clone(), backup })
     })();
     if temp.exists() {
