@@ -1,5 +1,6 @@
 name: windows-test-kit
-# Builds the M0 Windows test kit (.exe files + scripts + FFmpeg + uv) and runs self-checks on a real Windows runner.
+# Builds the Windows test kit (M0 measurements + M1 app; .exe files + scripts + FFmpeg + uv) and runs self-checks
+# on a real Windows runner (startup, crash recovery, scripted app flow with a screenshot).
 on:
   push:
     branches: [claude/vigilant-turing-3xaqtw]
@@ -25,6 +26,11 @@ jobs:
           pnpm -C apps/desktop tauri build --no-bundle
           cargo build --release -p mcp-gateway -p mcp-bridge -p render -p project --bins
           cargo build --release -p subtitles --example font_check
+          # The crash-recovery test binary re-runs itself as the child it kills, so it ships as an .exe.
+          $exe = cargo test --release -p project --test crash_recovery --no-run --message-format=json |
+            ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable -and $_.target.name -eq 'crash_recovery' } |
+            Select-Object -ExpandProperty executable -First 1
+          Copy-Item $exe target/release/crash-recovery-test.exe
 
       - name: Build preview page
         working-directory: spikes/preview-a-webcodecs
@@ -36,11 +42,11 @@ jobs:
       - name: Assemble kit
         run: |
           $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
-          $k = "kit/ACS-M0-TestKit"
+          $k = "kit/ACS-TestKit"
           New-Item -ItemType Directory -Force "$k/bin","$k/tools","$k/scripts","$k/spikes","$k/ai-worker","$k/results" | Out-Null
-          Copy-Item tools/m0-kit/* $k -Recurse -Force
+          Copy-Item tools/test-kit/* $k -Recurse -Force
           Copy-Item spikes/ipc-startup/measure.ps1 "$k/scripts/"
-          foreach ($e in "acs-desktop","acs-mcp","acs-studio-dev","render-bench","pack-bench") { Copy-Item "target/release/$e.exe" "$k/bin/" }
+          foreach ($e in "acs-desktop","acs-mcp","acs-studio-dev","render-bench","pack-bench","crash-recovery-test") { Copy-Item "target/release/$e.exe" "$k/bin/" }
           Copy-Item target/release/examples/font_check.exe "$k/bin/"
           Copy-Item assets/fonts "$k/fonts" -Recurse
           Copy-Item python/ai-worker/pyproject.toml, python/ai-worker/uv.lock, python/ai-worker/README* "$k/ai-worker/" -ErrorAction SilentlyContinue
@@ -63,7 +69,7 @@ jobs:
       - name: Self-check on this Windows runner (no GPU)
         id: selfcheck
         continue-on-error: true
-        working-directory: kit/ACS-M0-TestKit
+        working-directory: kit/ACS-TestKit
         run: |
           $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
           $env:PATH = "$PWD\ffmpeg\bin;$PWD\tools;$env:PATH"
@@ -80,19 +86,32 @@ jobs:
           Get-Content ../ci-checks/startup.jsonl -ErrorAction SilentlyContinue
           Remove-Item Env:ACS_EXIT_AFTER_READY, Env:ACS_STARTUP_LOG
 
+      - name: M1 self-check (crash recovery + scripted app flow + screenshot)
+        id: m1check
+        continue-on-error: true
+        working-directory: kit/ACS-TestKit
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/m1-selfcheck.ps1 -Kit "$PWD" -OutDir "$PWD/../ci-checks/m1"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Strip machine-specific files from the kit
         if: always()
-        working-directory: kit/ACS-M0-TestKit
+        working-directory: kit/ACS-TestKit
         run: |
           Remove-Item ai-worker/.venv, results/* -Recurse -Force -ErrorAction SilentlyContinue
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ACS-M0-TestKit-windows
-          path: kit/ACS-M0-TestKit
+          name: ACS-TestKit-windows
+          path: kit/ACS-TestKit
           retention-days: 30
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ci-windows-checks
           path: kit/ci-checks
+      - name: Fail if a self-check failed
+        if: steps.selfcheck.outcome == 'failure' || steps.m1check.outcome == 'failure'
+        run: |
+          Write-Host "M0 self-check: ${{ steps.selfcheck.outcome }}  M1 self-check: ${{ steps.m1check.outcome }}"
+          exit 1
