@@ -322,7 +322,8 @@ fn target_dir(root: &Path, m: &PackManifest) -> (PathBuf, bool) {
     unreachable!()
 }
 
-pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, PackError> {
+/// Extract and verify a pack into a fresh staging folder under `projects_root`.
+fn stage(pack_file: &Path, projects_root: &Path) -> Result<(PathBuf, PackManifest), PackError> {
     if pack_file.to_string_lossy().ends_with(".partial") {
         return Err(PackError::Incomplete);
     }
@@ -338,14 +339,32 @@ pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, P
             _ => Err(PackError::NotAProject),
         })
         .and_then(|_| adopt_externals(&temp, &m));
-    if let Err(e) = staged {
-        let _ = fs::remove_dir_all(&temp);
-        return Err(e);
+    match staged {
+        Ok(()) => Ok((temp, m)),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&temp);
+            Err(e)
+        }
     }
+}
 
+#[cfg(feature = "test-hooks")]
+fn fail_swap_hook(projects_root: &Path, temp: &Path) {
+    if std::env::var_os("PACK_TEST_FAIL_SWAP").is_some_and(|v| Path::new(&v) == projects_root) {
+        let _ = fs::remove_dir_all(temp);
+    }
+}
+#[cfg(not(feature = "test-hooks"))]
+fn fail_swap_hook(_: &Path, _: &Path) {}
+
+pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, PackError> {
+    let (temp, m) = stage(pack_file, projects_root)?;
     let (target, exists) = target_dir(projects_root, &m);
     if !exists {
-        fs::rename(&temp, &target)?;
+        if let Err(e) = fs::rename(&temp, &target) {
+            let _ = fs::remove_dir_all(&temp);
+            return Err(e.into());
+        }
         return Ok(UnpackOutcome::Imported { path: target });
     }
 
@@ -364,17 +383,57 @@ pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, P
         if !(clean && descends) {
             return Ok(UnpackOutcome::Diverged { local_revision: rev, pack_revision: m.revision });
         }
+        // Keep the project locked until the swap is done so no one opens it half-way through.
+        // Only the lock file is open, which the directory rename tolerates.
+        let lock = crate::package::lock(&target)?;
         let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S%.3f");
         let backup = target.with_file_name(format!(
             "{}.backup-{stamp}",
             target.file_name().expect("has name").to_string_lossy()
         ));
         fs::rename(&target, &backup)?;
-        fs::rename(&temp, &target)?;
+        fail_swap_hook(projects_root, &temp);
+        if let Err(e) = fs::rename(&temp, &target) {
+            let restored = fs::rename(&backup, &target);
+            drop(lock);
+            return Err(match restored {
+                Ok(()) => e.into(),
+                Err(r) => io::Error::other(format!(
+                    "{e}; and restoring the previous copy failed ({r}) — it is at {}",
+                    backup.display()
+                ))
+                .into(),
+            });
+        }
+        drop(lock);
         Ok(UnpackOutcome::Replaced { path: target.clone(), backup })
     })();
     if temp.exists() {
         let _ = fs::remove_dir_all(&temp);
     }
     decision
+}
+
+/// Import a pack as a separate project (new id) next to the existing one — the "keep both" answer
+/// to [`UnpackOutcome::Diverged`].
+pub fn unpack_as_copy(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, PackError> {
+    let (temp, mut m) = stage(pack_file, projects_root)?;
+    let res = (|| -> Result<PathBuf, PackError> {
+        let new_id = ulid::Ulid::new().to_string();
+        let mut pj = read_manifest(&temp)?;
+        pj.id = new_id.clone();
+        fs::write(temp.join("project.json"), serde_json::to_vec_pretty(&pj).map_err(ProjectError::from)?)?;
+        let conn = storage::open_project_db(&temp.join("project.db")).map_err(ProjectError::from)?;
+        conn.execute("UPDATE project_meta SET id=?1", [&new_id])?;
+        storage::checkpoint_and_close(conn).map_err(ProjectError::from)?;
+        m.project_id = new_id;
+        let (target, exists) = target_dir(projects_root, &m);
+        debug_assert!(!exists, "a fresh id never matches an existing project");
+        fs::rename(&temp, &target)?;
+        Ok(target)
+    })();
+    if temp.exists() {
+        let _ = fs::remove_dir_all(&temp);
+    }
+    Ok(UnpackOutcome::Imported { path: res? })
 }

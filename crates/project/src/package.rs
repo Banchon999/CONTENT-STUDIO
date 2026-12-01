@@ -54,12 +54,29 @@ pub(crate) fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// File-system safe name (keeps Thai and other letters).
-pub(crate) fn safe_name(name: &str) -> String {
-    name.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c }).collect()
+/// Names Windows reserves for devices, with or without an extension (`aux.txt` is reserved too).
+const WINDOWS_RESERVED: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
+    "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// A file or folder name that is valid on Windows, macOS and Linux. Keeps Thai and other letters;
+/// replaces `<>:"/\|?*` and control characters, drops trailing dots and spaces, and appends `_` to
+/// Windows device names.
+pub fn safe_name(name: &str) -> String {
+    let mapped: String = name.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c }).collect();
+    let mut out = mapped.trim_end_matches(['.', ' ']).to_string();
+    if out.trim().is_empty() {
+        return "project".into();
+    }
+    let stem = out.split('.').next().unwrap_or_default().trim_end();
+    if WINDOWS_RESERVED.iter().any(|r| r.eq_ignore_ascii_case(stem)) {
+        out.push('_');
+    }
+    out
 }
 
-fn lock(dir: &Path) -> Result<File, ProjectError> {
+pub(crate) fn lock(dir: &Path) -> Result<File, ProjectError> {
     let f = File::options().create(true).truncate(false).write(true).open(dir.join("project.lock"))?;
     match f.try_lock() {
         Ok(()) => Ok(f),
