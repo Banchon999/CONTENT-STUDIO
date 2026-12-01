@@ -1,7 +1,8 @@
 use interprocess::local_socket::tokio::Listener;
 use interprocess::local_socket::{ListenerOptions, Name};
 
-/// Where a server listens. Windows: named pipe `\\.\pipe\<name>`. Unix: socket file in the temp dir.
+/// Where a server listens. Windows: named pipe `\\.\pipe\<name>`. Unix: socket file in a private
+/// per-user folder `<temp>/acs-<uid>` (mode 0700).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
     id: String,
@@ -43,7 +44,7 @@ impl Address {
         #[cfg(windows)]
         return format!(r"\\.\pipe\{}", self.id);
         #[cfg(not(windows))]
-        return std::env::temp_dir().join(format!("{}.sock", self.id)).to_string_lossy().to_string();
+        return socket_dir().join(format!("{}.sock", self.id)).to_string_lossy().to_string();
     }
 
     pub(crate) fn name(&self) -> std::io::Result<Name<'static>> {
@@ -71,16 +72,9 @@ impl Address {
             let sddl = widestring::U16CString::from_str("D:P(A;;GA;;;OW)(A;;GA;;;SY)").expect("static sddl");
             opts.security_descriptor(SecurityDescriptor::deserialize(&sddl)?)
         };
-        // Create the socket owner-only from the start (umask 0177) so there is no moment where another
-        // local user could connect; then put the process umask back. chmod afterwards as a second guard.
         #[cfg(unix)]
-        let old_umask = unsafe { libc::umask(0o177) };
-        let listener = opts.create_tokio();
-        #[cfg(unix)]
-        unsafe {
-            libc::umask(old_umask);
-        }
-        let listener = listener?;
+        ensure_private_socket_dir()?;
+        let listener = opts.create_tokio()?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -93,4 +87,37 @@ impl Address {
         #[cfg(not(windows))]
         let _ = std::fs::remove_file(self.client_path());
     }
+}
+
+#[cfg(unix)]
+fn socket_dir() -> std::path::PathBuf {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    std::env::temp_dir().join(format!("acs-{uid}"))
+}
+
+/// Create (or check) the socket folder: owned by us, mode 0700. Sockets inside are unreachable by other
+/// users from the moment they exist. (A process-wide umask is not used: it races with other threads.)
+#[cfg(unix)]
+fn ensure_private_socket_dir() -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let dir = socket_dir();
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    let meta = std::fs::symlink_metadata(&dir)?;
+    // SAFETY: as above.
+    let uid = unsafe { libc::getuid() };
+    if !meta.is_dir() || meta.uid() != uid {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("{} is not a folder owned by this user", dir.display()),
+        ));
+    }
+    if meta.permissions().mode() & 0o777 != 0o700 {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
