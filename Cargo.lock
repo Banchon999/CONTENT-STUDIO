@@ -505,9 +505,12 @@ dependencies = [
 name = "core-app"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "ipc",
+ "project",
  "queue",
  "regex",
+ "serde",
  "serde_json",
  "storage",
  "tempfile",

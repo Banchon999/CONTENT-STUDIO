@@ -68,7 +68,7 @@ fn lock(dir: &Path) -> Result<File, ProjectError> {
     }
 }
 
-pub(crate) fn read_manifest(dir: &Path) -> Result<ProjectManifest, ProjectError> {
+pub fn read_manifest(dir: &Path) -> Result<ProjectManifest, ProjectError> {
     let p = dir.join("project.json");
     if !p.exists() {
         return Err(ProjectError::NotAProject(dir.to_path_buf()));

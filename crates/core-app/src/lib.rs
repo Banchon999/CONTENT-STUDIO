@@ -4,3 +4,4 @@ pub mod paths;
 pub mod rpc_server;
 pub mod supervisor;
 pub mod worker;
+pub mod workspace;

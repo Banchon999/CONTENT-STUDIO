@@ -7,6 +7,10 @@ publish = false
 [dependencies]
 ipc = { path = "../ipc" }
 queue = { path = "../queue" }
+storage = { path = "../storage" }
+project = { path = "../project" }
+serde.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "io-util"] }
 serde_json.workspace = true
 thiserror.workspace = true
@@ -16,5 +20,4 @@ tracing-appender = "0.2"
 regex = "1"
 
 [dev-dependencies]
-storage = { path = "../storage" }
 tempfile = "3"
