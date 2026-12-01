@@ -50,6 +50,20 @@ pub fn locate_ffmpeg() -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(exe)).find(|p| p.is_file())
 }
 
+/// `ACS_FFPROBE`, else the ffprobe next to the located ffmpeg, else PATH.
+pub fn locate_ffprobe() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("ACS_FFPROBE") {
+        return Some(PathBuf::from(p));
+    }
+    let exe = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
+    if let Some(sibling) = locate_ffmpeg().and_then(|f| f.parent().map(|d| d.join(exe))) {
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(exe)).find(|p| p.is_file())
+}
+
 /// Names from `ffmpeg -encoders` / `-filters`: the token after the flags column. Listings that have a
 /// `------` separator (encoders; filters since FFmpeg 9) are read below it. The flag field is 2+ chars of
 /// `.` / letters (FFmpeg 9 shortened filter flags from `T..` to `TS`).

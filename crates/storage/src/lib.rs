@@ -8,6 +8,7 @@ pub use rusqlite;
 const PROJECT_MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../../../migrations/project/0001_init.sql")),
     (2, include_str!("../../../migrations/project/0002_timeline.sql")),
+    (3, include_str!("../../../migrations/project/0003_asset_media.sql")),
 ];
 const APP_MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../../../migrations/app/0001_init.sql")),

@@ -81,7 +81,7 @@ impl ProjectPackage {
     /// Persist one journal row + project revision bump (+ snapshot) atomically.
     fn persist(&mut self, id: &str, tl: &Timeline, kind: &str, actor: &str, ops: &str, inverse: &str) -> Result<(), ProjectError> {
         let rev = tl.revision();
-        let snapshot = if rev % SNAPSHOT_EVERY == 0 { Some(json(&tl.snapshot())?) } else { None };
+        let snapshot = if rev.is_multiple_of(SNAPSHOT_EVERY) { Some(json(&tl.snapshot())?) } else { None };
         let tx = self.conn_mut().transaction()?;
         let t = now();
         tx.execute(

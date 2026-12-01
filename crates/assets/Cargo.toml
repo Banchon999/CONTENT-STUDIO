@@ -1,0 +1,16 @@
+[package]
+name = "assets"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+project = { path = "../project" }
+timeline = { path = "../timeline" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+render = { path = "../render" }
+tempfile = "3"
