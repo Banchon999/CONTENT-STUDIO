@@ -147,6 +147,12 @@ impl Supervisor {
         *self.pid.lock().unwrap()
     }
 
+    /// A cheap handle that reports the current worker pid (for owners that keep the supervisor elsewhere).
+    pub fn pid_probe(&self) -> std::sync::Arc<dyn Fn() -> Option<u32> + Send + Sync> {
+        let pid = self.pid.clone();
+        std::sync::Arc::new(move || *pid.lock().unwrap())
+    }
+
     #[doc(hidden)]
     pub fn token_for_test(&self) -> &str {
         self.token.as_str()

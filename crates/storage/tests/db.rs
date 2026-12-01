@@ -33,3 +33,15 @@ fn app_db_has_core_tables() {
         assert_eq!(n, 1, "missing table {table}");
     }
 }
+
+#[test]
+fn app_db_has_job_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = open_app_db(&dir.path().join("app.db")).unwrap();
+    for table in ["jobs", "job_attempts"] {
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "missing table {table}");
+    }
+}

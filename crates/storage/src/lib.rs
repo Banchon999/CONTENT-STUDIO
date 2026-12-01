@@ -6,7 +6,10 @@ use rusqlite::Connection;
 pub use rusqlite;
 
 const PROJECT_MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../../../migrations/project/0001_init.sql"))];
-const APP_MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../../../migrations/app/0001_init.sql"))];
+const APP_MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../../../migrations/app/0001_init.sql")),
+    (2, include_str!("../../../migrations/app/0002_jobs.sql")),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
