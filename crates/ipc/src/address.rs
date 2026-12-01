@@ -71,7 +71,16 @@ impl Address {
             let sddl = widestring::U16CString::from_str("D:P(A;;GA;;;OW)(A;;GA;;;SY)").expect("static sddl");
             opts.security_descriptor(SecurityDescriptor::deserialize(&sddl)?)
         };
-        let listener = opts.create_tokio()?;
+        // Create the socket owner-only from the start (umask 0177) so there is no moment where another
+        // local user could connect; then put the process umask back. chmod afterwards as a second guard.
+        #[cfg(unix)]
+        let old_umask = unsafe { libc::umask(0o177) };
+        let listener = opts.create_tokio();
+        #[cfg(unix)]
+        unsafe {
+            libc::umask(old_umask);
+        }
+        let listener = listener?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

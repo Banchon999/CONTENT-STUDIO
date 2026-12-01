@@ -62,7 +62,7 @@ pub fn escape_filter_path(path: &str) -> String {
     let normalized = path.replace('\\', "/");
     let mut level1 = String::with_capacity(normalized.len() + 8);
     for c in normalized.chars() {
-        if matches!(c, '\'' | ':' | '\\') {
+        if matches!(c, '\'' | ':' | '\\' | '=') {
             level1.push('\\');
         }
         level1.push(c);

@@ -23,6 +23,7 @@ fn spec(lease_secs: u32) -> WorkerSpec {
         pools: vec!["llm".into()],
         lease_secs,
         reap_interval: Duration::from_millis(200),
+        healthy_after: Duration::from_secs(60),
     }
 }
 
@@ -101,4 +102,63 @@ fn kill(pid: u32) {
         std::process::Command::new("kill").args(["-9", &pid.to_string()]).status()
     };
     assert!(status.unwrap().success());
+}
+
+async fn crashes_seen(sup: &Supervisor, n: usize, limit: Duration) -> Vec<u32> {
+    let mut rx = sup.status();
+    let mut seen = Vec::new();
+    let mut was_crashed = false;
+    let t = Instant::now();
+    while seen.len() < n {
+        assert!(t.elapsed() < limit, "only saw crashes {seen:?}");
+        // Each transition into Crashed is one crash (the counter may repeat after a reset).
+        match rx.borrow_and_update().clone() {
+            WorkerStatus::Crashed { restarts } if !was_crashed => {
+                seen.push(restarts);
+                was_crashed = true;
+            }
+            WorkerStatus::Crashed { .. } => {}
+            _ => was_crashed = false,
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(20), rx.changed()).await;
+    }
+    seen
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn backoff_resets_after_a_healthy_minute() {
+    // A worker that runs longer than `healthy_after` and then exits is a fresh failure, not the
+    // Nth in a row, so the restart counter (and the backoff) starts over.
+    let t = tempfile::tempdir().unwrap();
+    let mut s = spec(30);
+    s.args = vec!["-c".into(), "import time; time.sleep(0.6)".into()];
+    s.healthy_after = Duration::from_millis(300);
+    let sup = Supervisor::start(s, queue(&t)).await.unwrap();
+    let seen = crashes_seen(&sup, 3, Duration::from_secs(20)).await;
+    assert!(seen.iter().all(|&r| r == 1), "restart counter should reset each time: {seen:?}");
+    sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quick_crashes_still_back_off() {
+    let t = tempfile::tempdir().unwrap();
+    let mut s = spec(30);
+    s.args = vec!["-c".into(), "raise SystemExit(3)".into()];
+    s.healthy_after = Duration::from_secs(60);
+    let sup = Supervisor::start(s, queue(&t)).await.unwrap();
+    let seen = crashes_seen(&sup, 2, Duration::from_secs(20)).await;
+    assert_eq!(seen, vec![1, 2]);
+    sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_interrupts_spawn_failure_backoff() {
+    let t = tempfile::tempdir().unwrap();
+    let mut s = spec(30);
+    s.program = t.path().join("no-such-python");
+    let sup = Supervisor::start(s, queue(&t)).await.unwrap();
+    crashes_seen(&sup, 1, Duration::from_secs(5)).await;
+    let started = Instant::now();
+    sup.shutdown().await;
+    assert!(started.elapsed() < Duration::from_millis(500), "shutdown waited out the backoff: {:?}", started.elapsed());
 }

@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ipc::{Address, Server, ServerConfig, Token, CONTRACT_VERSION};
 use queue::Queue;
@@ -19,6 +19,9 @@ pub struct WorkerSpec {
     pub pools: Vec<String>,
     pub lease_secs: u32,
     pub reap_interval: Duration,
+    /// A worker that ran at least this long before exiting counts as healthy: the restart counter
+    /// (and so the backoff) starts over. 60 s in the app.
+    pub healthy_after: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,13 +110,18 @@ impl Supervisor {
                     status_tx.send_replace(WorkerStatus::Starting);
                     let mut child = match spawn_worker(&spec, &token, &address, &worker_id).await {
                         Ok(c) => c,
-                        Err(_) => {
+                        Err(e) => {
+                            tracing::warn!(error = %e, program = %spec.program.display(), "could not start the AI worker");
                             restarts += 1;
                             status_tx.send_replace(WorkerStatus::Crashed { restarts });
-                            tokio::time::sleep(backoff(restarts - 1)).await;
+                            tokio::select! {
+                                _ = stop.changed() => { status_tx.send_replace(WorkerStatus::Stopped); break; }
+                                _ = tokio::time::sleep(backoff(restarts - 1)) => {}
+                            }
                             continue;
                         }
                     };
+                    let spawned_at = Instant::now();
                     *pid.lock().unwrap() = child.id();
                     let stopped = tokio::select! {
                         _ = stop.changed() => true,
@@ -126,7 +134,11 @@ impl Supervisor {
                         break;
                     }
                     *pid.lock().unwrap() = None;
+                    if spawned_at.elapsed() >= spec.healthy_after {
+                        restarts = 0;
+                    }
                     restarts += 1;
+                    tracing::warn!(restarts, "AI worker exited; restarting");
                     status_tx.send_replace(WorkerStatus::Crashed { restarts });
                     tokio::select! {
                         _ = stop.changed() => { status_tx.send_replace(WorkerStatus::Stopped); break; }

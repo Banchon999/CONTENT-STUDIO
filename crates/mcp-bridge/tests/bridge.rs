@@ -175,7 +175,7 @@ async fn registered_client_can_list_claim_and_submit() {
 
     assert!(!c.call("handoff_claim_task", json!({"task_id": TASK_ID})).await.0);
     let (err, text) = c.call("handoff_claim_task", json!({"task_id": TASK_ID})).await;
-    assert!(err && text.contains("already claimed"), "{text}");
+    assert!(!err, "a retried claim by the same client is not an error: {text}");
 
     let bad = json!({"schema_version": "1.0", "title": "x", "hook": "y", "scenes": []});
     let (err, text) = c.call("handoff_submit_result", json!({"task_id": TASK_ID, "result": bad})).await;

@@ -197,6 +197,7 @@ fn main() {
                 pools: vec!["llm".into(), "tts".into()],
                 lease_secs: 30,
                 reap_interval: Duration::from_secs(1),
+                healthy_after: Duration::from_secs(60),
             };
             let worker = Arc::new(LazyWorker::new(spec, queue));
             core.set_worker(worker.clone());

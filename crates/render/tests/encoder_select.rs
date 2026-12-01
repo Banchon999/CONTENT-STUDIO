@@ -56,3 +56,18 @@ fn escaped_subtitle_path_with_colon_quote_and_thai_renders_in_real_ffmpeg() {
         .unwrap();
     assert!(out.status.success(), "{filter}\n{}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn filter_path_escapes_equals_sign() {
+    assert_eq!(escape_filter_path("/tmp/a=b.ass"), r"'/tmp/a\=b.ass'");
+    let Some(ffmpeg) = locate_ffmpeg() else { return };
+    let t = tempfile::tempdir().unwrap();
+    let sub = t.path().join("a=b, [x];y.ass");
+    std::fs::write(&sub, "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 240\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Sans,40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,HELLO\n").unwrap();
+    let out = std::process::Command::new(ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=320x240:d=0.5"])
+        .args(["-vf", &format!("subtitles={}", escape_filter_path(&sub.to_string_lossy())), "-frames:v", "1", "-f", "null", "-"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}

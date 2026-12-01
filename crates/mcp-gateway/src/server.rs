@@ -46,7 +46,7 @@ fn handoff_err(e: HandoffError) -> (i64, String) {
         HandoffError::NotFound => NOT_FOUND,
         HandoffError::AlreadyClaimed => ALREADY_CLAIMED,
         HandoffError::InvalidResult { .. } => INVALID_RESULT,
-        HandoffError::NotClaimed | HandoffError::NotClaimable(_) => NOT_CLAIMED,
+        HandoffError::NotClaimed | HandoffError::NotClaimable(_) | HandoffError::AlreadySubmitted => NOT_CLAIMED,
         _ => -32000,
     };
     (code, e.to_string())

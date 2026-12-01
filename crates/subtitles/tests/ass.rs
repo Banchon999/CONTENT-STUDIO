@@ -107,3 +107,40 @@ fn thai_karaoke_renders_with_libass_in_real_ffmpeg() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(std::fs::metadata(&out_png).unwrap().len() > 10_000, "frame should contain rendered text");
 }
+
+fn one_cue(texts: &[&str]) -> Vec<Cue> {
+    let words = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| WordTiming { text: (*t).into(), start: ms(i as i64 * 300), end: ms(i as i64 * 300 + 280) })
+        .collect();
+    vec![Cue { start: ms(0), end: ms(texts.len() as i64 * 300), words }]
+}
+
+#[test]
+fn ass_text_cannot_inject_backslash_codes_or_new_events() {
+    let ass = build_ass(
+        &one_cue(&["สวัสดี", r"\N", r"a\hb", "x\nDialogue: 0,0:00:00.00,0:09:00.00,Default,,0,0,0,,pwned", "{\\b1}"]),
+        &SubtitleStyle::default(),
+        Variant::Vertical9x16,
+    );
+    let d = dialogue_lines(&ass);
+    assert_eq!(d.len(), 1, "a newline in word text must not create a second event:\n{ass}");
+    let text = d[0].splitn(10, ',').nth(9).unwrap();
+    // A user's backslash becomes a look-alike that libass does not interpret.
+    assert!(text.contains("＼N") && text.contains("a＼hb"), "{text}");
+    assert!(!text.contains(r"\h") && !text.contains(r"{\b1}"), "no override codes from word text: {text}");
+    assert!(!text.contains('\n') && !text.contains('\r'));
+}
+
+#[test]
+fn srt_vtt_neutralize_arrow_and_blank_lines() {
+    let c = one_cue(&["ก่อน", " --> ", "\n\nหลัง"]);
+    for out in [build_srt(&c, Variant::Vertical9x16), build_vtt(&c, Variant::Vertical9x16)] {
+        let body: Vec<&str> = out.lines().filter(|l| !l.is_empty() && *l != "WEBVTT" && *l != "1").collect();
+        assert_eq!(body.iter().filter(|l| l.contains("-->")).count(), 1, "only the timing line has an arrow:\n{out}");
+        let cue_block = out.trim_start_matches("WEBVTT\n\n").trim_end();
+        assert!(!cue_block.contains("\n\n"), "a blank line would end the cue early:\n{out}");
+        assert!(out.contains("ก่อน") && out.contains("หลัง"));
+    }
+}

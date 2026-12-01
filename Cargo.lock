@@ -1886,6 +1886,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "interprocess",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",

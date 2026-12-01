@@ -20,5 +20,7 @@ packages = ["src/ai_worker"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["live: hits real network services; excluded from CI"]
+# Live tests only run when asked for: `uv run pytest -m live`.
+addopts = "-m 'not live'"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

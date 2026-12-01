@@ -34,6 +34,10 @@ def _classify(e: BaseException) -> TtsError:
         return TtsTransientError(f"{type(e).__name__}: {e}")
     if isinstance(e, (edge_exc.UnexpectedResponse, edge_exc.UnknownResponse)):
         return TtsUnavailable(f"Edge TTS protocol changed? {type(e).__name__}: {e}")
+    # edge-tts validates voice/rate/pitch/volume formats with ValueError. Checked last: TLS certificate
+    # errors are ValueErrors too (ssl.SSLCertVerificationError) and are handled above.
+    if isinstance(e, ValueError):
+        return TtsInvalidInput(str(e))
     return TtsUnavailable(f"{type(e).__name__}: {e}")
 
 
@@ -46,7 +50,11 @@ class EdgeTtsProvider:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         max_attempts: int = 3,
         concurrency: int = 2,
+        known_voices: set[str] | frozenset[str] | None = None,
     ):
+        """`known_voices`: the voice list (from `edge_tts.list_voices`) when it is available. With it,
+        "no audio" for a voice that is not in the list is reported as a bad voice instead of retried."""
+        self._known_voices = frozenset(known_voices) if known_voices is not None else None
         self._communicate = communicate
         self._sleep = sleep
         self._max_attempts = max_attempts
@@ -95,6 +103,12 @@ class EdgeTtsProvider:
                     )
                 except Exception as e:  # noqa: BLE001 — every failure is classified below
                     part.unlink(missing_ok=True)
+                    if (
+                        isinstance(e, edge_exc.NoAudioReceived)
+                        and self._known_voices is not None
+                        and req.voice not in self._known_voices
+                    ):
+                        raise TtsInvalidInput(f"unknown voice {req.voice}") from e
                     err = _classify(e)
                     if not err.retryable or attempt == self._max_attempts:
                         raise err from e

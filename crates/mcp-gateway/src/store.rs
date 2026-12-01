@@ -16,6 +16,8 @@ pub enum HandoffError {
     NotClaimable(String),
     #[error("task is not claimed by this client")]
     NotClaimed,
+    #[error("a different result was already submitted for this task")]
+    AlreadySubmitted,
     #[error("result does not match schema {schema}: {details}")]
     InvalidResult { schema: String, details: String },
     #[error("invalid task: {0}")]
@@ -114,9 +116,12 @@ impl HandoffStore {
         self.get(task_id, client)?;
         let mut db = self.conn.lock().unwrap();
         let tx = db.transaction()?;
-        let status: String = tx.query_row("SELECT status FROM handoff_tasks WHERE id=?1", [task_id], |r| r.get(0))?;
+        let (status, claimed_by): (String, Option<String>) =
+            tx.query_row("SELECT status, claimed_by FROM handoff_tasks WHERE id=?1", [task_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         match status.as_str() {
             "ready_for_handoff" => {}
+            // A retried claim (e.g. the reply was lost) by the same client is a success, not an error.
+            "claimed" if claimed_by.as_deref() == Some(client) => return Ok(()),
             "claimed" => return Err(HandoffError::AlreadyClaimed),
             other => return Err(HandoffError::NotClaimable(other.to_string())),
         }
@@ -133,8 +138,16 @@ impl HandoffStore {
     pub fn submit_result(&self, task_id: &str, client: &str, result: &Value) -> Result<(), HandoffError> {
         let task = self.get(task_id, client)?;
         let mut db = self.conn.lock().unwrap();
-        let (status, claimed_by): (String, Option<String>) = db
-            .query_row("SELECT status, claimed_by FROM handoff_tasks WHERE id=?1", [task_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (status, claimed_by, previous): (String, Option<String>, Option<String>) = db.query_row(
+            "SELECT status, claimed_by, result_json FROM handoff_tasks WHERE id=?1",
+            [task_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        if status == "submitted" && claimed_by.as_deref() == Some(client) {
+            // Retrying the same submit is fine; a different result needs a new task.
+            let same = previous.and_then(|p| serde_json::from_str::<Value>(&p).ok()).is_some_and(|p| p == *result);
+            return if same { Ok(()) } else { Err(HandoffError::AlreadySubmitted) };
+        }
         if status != "claimed" || claimed_by.as_deref() != Some(client) {
             return Err(HandoffError::NotClaimed);
         }

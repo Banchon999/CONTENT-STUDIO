@@ -121,3 +121,59 @@ async def test_tls_certificate_failure_is_unavailable_not_retried(tmp_path):
 def test_rate_limit_is_transient_not_quota():
     assert isinstance(classify_http(429, "Rate limit exceeded"), TtsTransientError)
     assert isinstance(classify_http(429, "Too many requests, limit exceeded"), TtsTransientError)
+
+
+class BadVoiceCommunicate:
+    """edge_tts.Communicate rejects a malformed voice name with ValueError when constructed."""
+
+    def __init__(self, text, voice, **kw):
+        raise ValueError(f"Invalid voice '{voice}'.")
+
+
+async def test_edge_bad_voice_is_invalid_input(tmp_path):
+    sleeps = []
+
+    async def no_sleep(s):
+        sleeps.append(s)
+
+    p = EdgeTtsProvider(communicate=BadVoiceCommunicate, sleep=no_sleep)
+    with pytest.raises(TtsInvalidInput):
+        await p.synthesize(TtsRequest(text="สวัสดี", voice="not a voice", out_path=tmp_path / "a.mp3"))
+    assert sleeps == [], "a bad voice is not retried"
+
+
+async def test_edge_no_audio_for_unknown_voice_is_invalid_input_without_retry(tmp_path):
+    from edge_tts import exceptions as edge_exc
+
+    FakeCommunicate.script = [[edge_exc.NoAudioReceived("No audio was received.")]] * 3
+    FakeCommunicate.created = []
+    sleeps = []
+
+    async def no_sleep(s):
+        sleeps.append(s)
+
+    p = EdgeTtsProvider(communicate=FakeCommunicate, sleep=no_sleep, known_voices={"th-TH-PremwadeeNeural", "th-TH-NiwatNeural"})
+    with pytest.raises(TtsInvalidInput, match="th-TH-Nobody"):
+        await p.synthesize(TtsRequest(text="สวัสดี", voice="th-TH-NobodyNeural", out_path=tmp_path / "a.mp3"))
+    assert len(FakeCommunicate.created) == 1 and sleeps == []
+
+
+async def test_edge_no_audio_for_a_known_voice_is_still_retried(tmp_path):
+    from edge_tts import exceptions as edge_exc
+
+    FakeCommunicate.script = [[edge_exc.NoAudioReceived("x")], [{"type": "audio", "data": b"ID3"}]]
+    FakeCommunicate.created = []
+
+    async def no_sleep(s):
+        pass
+
+    p = EdgeTtsProvider(communicate=FakeCommunicate, sleep=no_sleep, known_voices={"th-TH-NiwatNeural"})
+    r = await p.synthesize(req(tmp_path))
+    assert r.audio_path.read_bytes() == b"ID3" and len(FakeCommunicate.created) == 2
+
+
+def test_live_tests_are_deselected_by_default():
+    import tomllib
+
+    cfg = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "-m 'not live'" in cfg["tool"]["pytest"]["ini_options"]["addopts"]

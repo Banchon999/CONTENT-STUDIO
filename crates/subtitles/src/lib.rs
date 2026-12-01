@@ -127,15 +127,27 @@ pub fn layout_words(words: &[WordTiming], max_cols: usize) -> Vec<Vec<usize>> {
     lines
 }
 
+/// Word text as a single line: line breaks become spaces (a newline would end a cue or an ASS event).
+fn one_line(s: &str) -> String {
+    s.replace(['\r', '\n'], " ")
+}
+
+/// SRT/VTT cue text: one line per layout line, no blank lines, and no `-->` (it would read as timing).
 fn line_texts(cue: &Cue, variant: Variant) -> Vec<String> {
     layout_words(&cue.words, variant.max_cols())
         .iter()
-        .map(|l| l.iter().map(|&i| cue.words[i].text.as_str()).collect::<String>().trim().to_string())
+        .map(|l| {
+            let text: String = l.iter().map(|&i| one_line(&cue.words[i].text)).collect();
+            text.replace("-->", "→").split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .filter(|l| !l.is_empty())
         .collect()
 }
 
+/// ASS event text from user words: backslashes become a look-alike (U+FF3C) so `\N`, `\h`, `\b1`…
+/// are shown, not interpreted; braces are escaped; line breaks become spaces.
 fn escape_ass(s: &str) -> String {
-    s.replace('{', "\\{").replace('}', "\\}")
+    one_line(s).replace('\\', "＼").replace('{', "\\{").replace('}', "\\}")
 }
 
 pub fn build_srt(cues: &[Cue], variant: Variant) -> String {
@@ -275,7 +287,7 @@ fn render_escape(path: &str) -> String {
     let normalized = path.replace('\\', "/");
     let mut level1 = String::new();
     for c in normalized.chars() {
-        if matches!(c, '\'' | ':' | '\\') {
+        if matches!(c, '\'' | ':' | '\\' | '=') {
             level1.push('\\');
         }
         level1.push(c);

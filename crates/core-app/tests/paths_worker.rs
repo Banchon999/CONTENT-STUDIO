@@ -20,6 +20,7 @@ fn spec() -> WorkerSpec {
         pools: vec!["llm".into()],
         lease_secs: 30,
         reap_interval: Duration::from_millis(200),
+        healthy_after: Duration::from_secs(60),
     }
 }
 
