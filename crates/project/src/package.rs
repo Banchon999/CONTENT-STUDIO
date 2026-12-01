@@ -76,18 +76,6 @@ pub fn safe_name(name: &str) -> String {
     out
 }
 
-/// Remove `assets/*.part` left by an import that was interrupted (the app was killed mid-copy). Such a
-/// file never got an asset row. Runs while the project lock is held, so no import is in progress.
-fn sweep_partial_imports(assets: &Path) {
-    let Ok(entries) = fs::read_dir(assets) else { return };
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.is_file() && p.extension().is_some_and(|x| x == "part") {
-            let _ = fs::remove_file(&p);
-        }
-    }
-}
-
 pub(crate) fn lock(dir: &Path) -> Result<File, ProjectError> {
     let f = File::options().create(true).truncate(false).write(true).open(dir.join("project.lock"))?;
     match f.try_lock() {
@@ -107,8 +95,20 @@ pub fn read_manifest(dir: &Path) -> Result<ProjectManifest, ProjectError> {
 
 impl ProjectPackage {
     pub fn create(parent: &Path, name: &str) -> Result<Self, ProjectError> {
-        let dir = parent.join(format!("{}.{EXTENSION}", safe_name(name)));
-        fs::create_dir_all(&dir)?;
+        // Never reuse an existing folder (another project, or one that maps to the same safe name / differs
+        // only by case on Windows): take the first free "<name> (N).acsproj". create_dir fails if it exists.
+        fs::create_dir_all(parent)?;
+        let base = safe_name(name);
+        let mut dir = parent.join(format!("{base}.{EXTENSION}"));
+        for n in 2.. {
+            match fs::create_dir(&dir) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    dir = parent.join(format!("{base} ({n}).{EXTENSION}"));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
         for sub in ["assets", "knowledge", "snapshots"] {
             fs::create_dir_all(dir.join(sub))?;
         }
@@ -131,7 +131,7 @@ impl ProjectPackage {
         read_manifest(dir)?;
         let lock = lock(dir)?;
         let conn = storage::open_project_db(&dir.join("project.db"))?;
-        sweep_partial_imports(&dir.join("assets"));
+        crate::asset_store::reconcile_partial_imports(&dir.join("assets"), &conn);
         Ok(Self { dir: dir.to_path_buf(), conn: Some(conn), _lock: lock, timelines: Default::default() })
     }
 

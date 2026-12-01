@@ -78,6 +78,8 @@ pub enum PackError {
     Truncated,
     #[error("pack file was not finished writing")]
     Incomplete,
+    #[error("file not found: {path}")]
+    MissingFile { path: PathBuf },
     #[error("pack contains an unsafe path: {0}")]
     UnsafePath(String),
     #[error("pack does not contain this project (project.json missing or wrong id)")]
@@ -103,6 +105,7 @@ fn excluded(rel: &str, opts: &PackOptions) -> bool {
         || rel.ends_with("-shm")
         || rel.ends_with("-journal")
         || rel.ends_with(".partial")
+        || rel.ends_with(crate::asset_store::PART_SUFFIX)
         || (!opts.include_snapshots && rel.starts_with("snapshots/"))
 }
 
@@ -128,12 +131,20 @@ fn method_for(path: &str) -> CompressionMethod {
 fn add_file<W: Write + io::Seek>(zip: &mut ZipWriter<W>, name: &str, src: &Path) -> Result<ManifestEntry, PackError> {
     let o = SimpleFileOptions::default().compression_method(method_for(name)).large_file(true);
     zip.start_file(name, o).map_err(io::Error::other)?;
-    let (sha256, size) = copy_hashed(&mut File::open(src)?, zip)?;
+    let mut f = File::open(src).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            PackError::MissingFile { path: src.to_path_buf() }
+        } else {
+            e.into()
+        }
+    })?;
+    let (sha256, size) = copy_hashed(&mut f, zip)?;
     Ok(ManifestEntry { path: name.to_string(), sha256, size })
 }
 
 /// Pack a closed project into `<out_dir>/<name>_rev<N>_<machine>_<date>.acspack`.
 pub fn pack(project_dir: &Path, out_dir: &Path, opts: &PackOptions) -> Result<PackManifest, PackError> {
+    fs::create_dir_all(out_dir)?;
     let mut pkg = ProjectPackage::open(project_dir)?;
     let manifest = pkg.manifest()?;
     let revision = pkg.revision()?;
@@ -183,6 +194,12 @@ fn write_pack(
     let date = chrono::Utc::now().format("%Y-%m-%d");
     let file_name =
         format!("{}_rev{}_{}_{}.acspack", safe_name(&manifest.name), revision, safe_name(&opts.machine_label), date);
+    // Never replace an existing pack (it may be another project with the same name and revision).
+    let mut file_name = file_name;
+    if out_dir.join(&file_name).exists() {
+        let stem = file_name.trim_end_matches(".acspack").to_string();
+        file_name = (2..).map(|n| format!("{stem} ({n}).acspack")).find(|c| !out_dir.join(c).exists()).expect("unbounded");
+    }
     let final_path = out_dir.join(&file_name);
     let partial = out_dir.join(format!("{file_name}.partial"));
 
@@ -306,8 +323,14 @@ fn adopt_externals(dir: &Path, m: &PackManifest) -> Result<(), PackError> {
     Ok(())
 }
 
-/// Find where this pack's project lives (or should live) under `root`.
-fn target_dir(root: &Path, m: &PackManifest) -> (PathBuf, bool) {
+/// Find where this pack's project lives (or should live): the known local copy if given and it is this
+/// project, else by name under `root`.
+fn target_dir(root: &Path, m: &PackManifest, local: Option<&Path>) -> (PathBuf, bool) {
+    if let Some(l) = local {
+        if read_manifest(l).is_ok_and(|pj| pj.id == m.project_id) {
+            return (l.to_path_buf(), true);
+        }
+    }
     let base = safe_name(&m.name);
     for i in 1.. {
         let name = if i == 1 { format!("{base}.{EXTENSION}") } else { format!("{base} ({i}).{EXTENSION}") };
@@ -366,8 +389,14 @@ fn fail_swap_hook(projects_root: &Path, temp: &Path) {
 fn fail_swap_hook(_: &Path, _: &Path) {}
 
 pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, PackError> {
+    unpack_into(pack_file, projects_root, None)
+}
+
+/// [`unpack`], comparing with (and replacing) `local` when it is this project's copy on this machine —
+/// e.g. a project the user keeps outside `projects_root`. New projects still go under `projects_root`.
+pub fn unpack_into(pack_file: &Path, projects_root: &Path, local: Option<&Path>) -> Result<UnpackOutcome, PackError> {
     let (temp, m) = stage(pack_file, projects_root)?;
-    let (target, exists) = target_dir(projects_root, &m);
+    let (target, exists) = target_dir(projects_root, &m, local);
     if !exists {
         if let Err(e) = fs::rename(&temp, &target) {
             let _ = fs::remove_dir_all(&temp);
@@ -426,16 +455,21 @@ pub fn unpack(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, P
 pub fn unpack_as_copy(pack_file: &Path, projects_root: &Path) -> Result<UnpackOutcome, PackError> {
     let (temp, mut m) = stage(pack_file, projects_root)?;
     let res = (|| -> Result<PathBuf, PackError> {
-        let new_id = ulid::Ulid::new().to_string();
+        m.project_id = ulid::Ulid::new().to_string();
+        let (target, exists) = target_dir(projects_root, &m, None);
+        debug_assert!(!exists, "a fresh id never matches an existing project");
+        // The copy is told apart by name too: its folder is "<name> (N).acsproj", so it is named "<name> (N)".
+        let folder = target.file_name().expect("has name").to_string_lossy().to_string();
+        let suffix = folder.trim_end_matches(&format!(".{EXTENSION}")).strip_prefix(safe_name(&m.name).as_str()).unwrap_or("").trim();
         let mut pj = read_manifest(&temp)?;
-        pj.id = new_id.clone();
+        pj.id = m.project_id.clone();
+        if !suffix.is_empty() {
+            pj.name = format!("{} {suffix}", pj.name);
+        }
         fs::write(temp.join("project.json"), serde_json::to_vec_pretty(&pj).map_err(ProjectError::from)?)?;
         let conn = storage::open_project_db(&temp.join("project.db")).map_err(ProjectError::from)?;
-        conn.execute("UPDATE project_meta SET id=?1", [&new_id])?;
+        conn.execute("UPDATE project_meta SET id=?1, name=?2", params![pj.id, pj.name])?;
         storage::checkpoint_and_close(conn).map_err(ProjectError::from)?;
-        m.project_id = new_id;
-        let (target, exists) = target_dir(projects_root, &m);
-        debug_assert!(!exists, "a fresh id never matches an existing project");
         fs::rename(&temp, &target)?;
         Ok(target)
     })();

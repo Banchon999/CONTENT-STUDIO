@@ -7,7 +7,9 @@ const dialogOpen = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a), convertFileSrc: (p: string) => `asset://${p}` }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: (...a: unknown[]) => dialogOpen(...a) }));
 
-import { AssetBrowser } from "./AssetBrowser";
+import { renderHook, act, waitFor } from "@testing-library/react";
+import { AssetBrowser, useImport } from "./AssetBrowser";
+import { I18nProvider } from "../i18n";
 import { renderWithI18n } from "./test-utils";
 import type { AssetView } from "../api";
 
@@ -66,5 +68,21 @@ describe("AssetBrowser", () => {
     renderWithI18n(<AssetBrowser projectId="P" assets={[]} selected={null} onSelect={() => {}} onImported={() => {}} onMessage={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "นำเข้าไฟล์…" }));
     expect((await screen.findByRole("alert")).textContent).toContain("ไม่พบ FFmpeg");
+  });
+
+  it("rejected files from a drop are reported too (not only through the dialog)", async () => {
+    invoke.mockResolvedValue([{ path: "/x/empty.mp4", asset: null, error: { code: "not_media", message: "\"empty.mp4\" ไม่ใช่ไฟล์วิดีโอ" } }]);
+    const onMessage = vi.fn();
+    const { result } = renderHook(() => useImport("P", () => {}, onMessage), { wrapper: ({ children }) => <I18nProvider>{children}</I18nProvider> });
+    await act(() => result.current.run(["/x/empty.mp4"], "copy"));
+    expect(onMessage).toHaveBeenCalledWith(expect.stringContaining("empty.mp4"), "error");
+  });
+
+  it("asks for a missing thumbnail (e.g. after moving the project to the other PC) and shows it", async () => {
+    invoke.mockImplementation((cmd: string) => (cmd === "asset_thumbnail" ? Promise.resolve("/cache/P/thumbs/V1.jpg") : Promise.resolve(null)));
+    renderWithI18n(<AssetBrowser projectId="P" assets={[{ ...video, thumbnail: null }, audio]} selected={null} onSelect={() => {}} onImported={() => {}} onMessage={() => {}} />);
+    await waitFor(() => expect(screen.getAllByRole("listitem")[0].querySelector("img")?.getAttribute("src")).toBe("asset:///cache/P/thumbs/V1.jpg"));
+    expect(invoke).toHaveBeenCalledWith("asset_thumbnail", { projectId: "P", assetId: "V1" });
+    expect(invoke).not.toHaveBeenCalledWith("asset_thumbnail", { projectId: "P", assetId: "A1" });
   });
 });

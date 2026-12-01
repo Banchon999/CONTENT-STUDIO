@@ -184,7 +184,10 @@ async fn spawn_worker(
     address: &str,
     worker_id: &str,
 ) -> std::io::Result<tokio::process::Child> {
-    let mut child = tokio::process::Command::new(&spec.program)
+    let mut cmd = tokio::process::Command::new(&spec.program);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flash from the GUI app
+    let mut child = cmd
         .args(&spec.args)
         .env("ACS_IPC_ADDRESS", address)
         .env("ACS_WORKER_ID", worker_id)

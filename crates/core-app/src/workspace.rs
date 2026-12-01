@@ -1,6 +1,7 @@
 //! Open projects (tabs), recent projects and session restore. One `ProjectPackage` (and its OS lock)
 //! per open project; app.db records where projects were and which were open.
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use project::{read_manifest, ProjectError, ProjectPackage};
 use serde::Serialize;
@@ -85,10 +86,14 @@ impl From<ProjectError> for WorkspaceError {
 
 const SESSION_KEY: &str = "session.open_projects";
 
+/// One open project. `None` while it is briefly closed (pack/unpack); long work on one project locks
+/// only its handle, never the whole workspace.
+pub type ProjectHandle = Arc<Mutex<Option<ProjectPackage>>>;
+
 pub struct Workspace {
     db: Connection,
     paths: AppPaths,
-    open: Vec<(ProjectSummary, ProjectPackage)>,
+    open: Vec<(ProjectSummary, ProjectHandle)>,
 }
 
 fn now() -> String {
@@ -136,7 +141,7 @@ impl Workspace {
         let dir = pkg.dir().to_path_buf();
         let s = Self::summarize(&dir, &pkg)?;
         self.remember(&s)?;
-        self.open.push((s.clone(), pkg));
+        self.open.push((s.clone(), Arc::new(Mutex::new(Some(pkg)))));
         Ok(s)
     }
 
@@ -157,36 +162,71 @@ impl Workspace {
         };
         let s = Self::summarize(dir, &pkg)?;
         self.remember(&s)?;
-        self.open.push((s.clone(), pkg));
+        self.open.push((s.clone(), Arc::new(Mutex::new(Some(pkg)))));
         Ok(s)
     }
 
     pub fn close_project(&mut self, id: &str) -> Result<(), WorkspaceError> {
-        let i = self.open.iter().position(|(s, _)| s.id == id).ok_or_else(|| WorkspaceError::NotOpen(id.to_string()))?;
-        let (_, pkg) = self.open.remove(i);
-        pkg.close()?;
+        let h = self.detach_project(id)?;
+        let pkg = h.lock().unwrap().take();
+        if let Some(pkg) = pkg {
+            pkg.close()?;
+        }
         Ok(())
+    }
+
+    /// Remove a project from the open list and hand back its handle (the caller closes it, typically
+    /// without holding the workspace).
+    pub fn detach_project(&mut self, id: &str) -> Result<ProjectHandle, WorkspaceError> {
+        let i = self.open.iter().position(|(s, _)| s.id == id).ok_or_else(|| WorkspaceError::NotOpen(id.to_string()))?;
+        Ok(self.open.remove(i).1)
+    }
+
+    pub fn handle(&self, id: &str) -> Result<ProjectHandle, WorkspaceError> {
+        self.open
+            .iter()
+            .find(|(s, _)| s.id == id)
+            .map(|(_, h)| h.clone())
+            .ok_or_else(|| WorkspaceError::NotOpen(id.to_string()))
+    }
+
+    pub fn summary(&self, id: &str) -> Option<ProjectSummary> {
+        self.open_projects().into_iter().find(|s| s.id == id)
+    }
+
+    /// Where this project was last opened on this machine, if that folder still holds it.
+    pub fn recent_dir(&self, id: &str) -> Option<PathBuf> {
+        let dir: String =
+            self.db.query_row("SELECT path FROM recent_projects WHERE project_id=?1", [id], |r| r.get(0)).optional().ok().flatten()?;
+        let dir = PathBuf::from(dir);
+        read_manifest(&dir).is_ok_and(|m| m.id == id).then_some(dir)
     }
 
     /// Close every open project (each releases its lock). Errors are logged, not returned.
     pub fn close_all(&mut self) {
-        for (s, pkg) in self.open.drain(..) {
+        for (s, h) in self.open.drain(..) {
+            let Some(pkg) = h.lock().unwrap().take() else { continue };
             if let Err(e) = pkg.close() {
                 tracing::warn!(project = %s.id, error = %e, "closing project failed");
             }
         }
     }
 
-    /// Open projects in tab order, with fresh revisions.
+    /// Open projects in tab order, with fresh revisions (the last known one while a project is busy).
     pub fn open_projects(&self) -> Vec<ProjectSummary> {
         self.open
             .iter()
-            .map(|(s, p)| ProjectSummary { revision: p.revision().unwrap_or(s.revision), ..s.clone() })
+            .map(|(s, h)| {
+                let rev = h.try_lock().ok().and_then(|g| g.as_ref().and_then(|p| p.revision().ok()));
+                ProjectSummary { revision: rev.unwrap_or(s.revision), ..s.clone() }
+            })
             .collect()
     }
 
     pub fn with_project<T>(&mut self, id: &str, f: impl FnOnce(&mut ProjectPackage) -> T) -> Result<T, WorkspaceError> {
-        let (_, pkg) = self.open.iter_mut().find(|(s, _)| s.id == id).ok_or_else(|| WorkspaceError::NotOpen(id.to_string()))?;
+        let h = self.handle(id)?;
+        let mut g = h.lock().unwrap();
+        let pkg = g.as_mut().ok_or_else(|| WorkspaceError::NotOpen(id.to_string()))?;
         Ok(f(pkg))
     }
 

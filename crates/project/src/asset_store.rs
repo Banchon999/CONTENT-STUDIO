@@ -1,12 +1,13 @@
-//! Asset rows with their probed media metadata. Import is atomic: the file is copied to
-//! `assets/<name>.part`, fsynced and renamed, and the rows plus the revision bump are written in one
-//! transaction. If anything fails the copied file is removed, so there is never a row without its file
-//! or a copied file without its row.
+//! Asset rows with their probed media metadata. Import order: copy to `assets/<name>.acs-part` and
+//! fsync; commit the rows + revision bump (pointing at `assets/<name>`); rename to the final name.
+//! A failure removes the copy (and the rows if the rename failed). A kill at any point is repaired
+//! when the project is next opened by [`reconcile_partial_imports`]: a `.acs-part` with a committed
+//! row is renamed into place, one without a row is deleted.
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use rusqlite::params;
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::hash::{copy_hashed, file_sha256};
 use crate::package::{now, ProjectError, ProjectPackage};
@@ -22,15 +23,44 @@ pub struct StoredAsset {
     pub info_json: Option<String>,
 }
 
+pub(crate) const PART_SUFFIX: &str = ".acs-part";
+
+/// Finish or undo imports interrupted by a kill (see the module doc). Errors are ignored: the next
+/// open tries again, and nothing here can lose a committed asset.
+pub(crate) fn reconcile_partial_imports(assets: &Path, conn: &Connection) {
+    let Ok(entries) = fs::read_dir(assets) else { return };
+    for e in entries.flatten() {
+        let part = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(final_name) = name.strip_suffix(PART_SUFFIX) else { continue };
+        if !part.is_file() {
+            continue;
+        }
+        let dest = assets.join(final_name);
+        let committed = conn
+            .query_row("SELECT 1 FROM assets WHERE rel_path=?1", [format!("assets/{final_name}")], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some();
+        if committed && !dest.exists() {
+            let _ = fs::rename(&part, &dest);
+        } else {
+            let _ = fs::remove_file(&part);
+        }
+    }
+}
+
 /// `name`, or `stem (2).ext`, `stem (3).ext`, … — the first that is free in `dir`.
 fn free_name(dir: &Path, name: &str) -> String {
-    if !dir.join(name).exists() {
+    let free = |c: &str| !dir.join(c).exists();
+    if free(name) {
         return name.to_string();
     }
     let p = Path::new(name);
     let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (2..).map(|n| format!("{stem} ({n}){ext}")).find(|c| !dir.join(c).exists()).expect("unbounded")
+    (2..).map(|n| format!("{stem} ({n}){ext}")).find(|c| free(c)).expect("unbounded")
 }
 
 fn copy_to_part(src: &Path, part: &Path) -> std::io::Result<(String, u64)> {
@@ -57,7 +87,7 @@ impl ProjectPackage {
         fs::create_dir_all(&assets_dir)?;
         let stored = free_name(&assets_dir, &file_name);
         let dest = assets_dir.join(&stored);
-        let part = assets_dir.join(format!("{stored}.part"));
+        let part = assets_dir.join(format!("{stored}{PART_SUFFIX}"));
         let (sha, size) = match copy_to_part(src, &part) {
             Ok(v) => v,
             Err(e) => {
@@ -67,14 +97,15 @@ impl ProjectPackage {
                 return Err(e.into());
             }
         };
-        if let Err(e) = fs::rename(&part, &dest) {
-            let _ = fs::remove_file(&part);
-            return Err(e.into());
-        }
         let rel = format!("assets/{stored}");
         if let Err(e) = self.insert_asset_rows(&id, Some(&rel), None, &file_name, &sha, size, info_json, actor) {
-            let _ = fs::remove_file(&dest);
+            let _ = fs::remove_file(&part);
             return Err(e);
+        }
+        if let Err(e) = fs::rename(&part, &dest) {
+            let _ = fs::remove_file(&part);
+            self.delete_asset_rows(&id)?;
+            return Err(e.into());
         }
         Ok(StoredAsset { id, storage: "project".into(), path: dest, file_name, size, info_json: Some(info_json.into()) })
     }
@@ -104,6 +135,15 @@ impl ProjectPackage {
             "INSERT INTO project_revisions(revision, actor, summary, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![rev, actor, format!("import {file_name}"), now()],
         )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Undo an import whose file could not be put in place (rows + a revision noting the rollback).
+    fn delete_asset_rows(&mut self, id: &str) -> Result<(), ProjectError> {
+        let tx = self.conn_mut().transaction()?;
+        tx.execute("DELETE FROM asset_media WHERE asset_id=?1", [id])?;
+        tx.execute("DELETE FROM assets WHERE id=?1", [id])?;
         tx.commit()?;
         Ok(())
     }

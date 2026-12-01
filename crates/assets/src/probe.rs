@@ -54,7 +54,7 @@ pub fn probe(ffprobe: &Path, file: &Path) -> Result<MediaInfo, AssetError> {
     if meta.len() == 0 {
         return Err(not_media("file is empty".into()));
     }
-    let out = Command::new(ffprobe)
+    let out = crate::quiet(Command::new(ffprobe))
         .args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"])
         .arg(file)
         .output()?;

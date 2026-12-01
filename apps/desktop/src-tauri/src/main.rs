@@ -140,12 +140,8 @@ fn app_paths(app: &tauri::App) -> Result<AppPaths, Box<dyn std::error::Error>> {
     }
     let data = app.path().app_local_data_dir()?;
     let docs = app.path().document_dir().unwrap_or_else(|_| data.clone());
-    Ok(AppPaths {
-        data_dir: data.join("data"),
-        cache_dir: app.path().app_cache_dir().unwrap_or_else(|_| data.join("cache")),
-        logs_dir: data.join("logs"),
-        projects_root: docs.join("AI Content Studio"),
-    })
+    let cache = app.path().app_cache_dir().unwrap_or_else(|_| data.clone());
+    Ok(AppPaths::platform(&data, &cache, &docs))
 }
 
 fn main() {

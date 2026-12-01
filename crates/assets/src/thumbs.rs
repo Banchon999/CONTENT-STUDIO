@@ -15,7 +15,7 @@ pub fn thumbnail(ffmpeg: &Path, asset: &AssetRecord, out_dir: &Path) -> Result<P
     fs::create_dir_all(out_dir)?;
     let out = out_dir.join(format!("{}.jpg", asset.id));
     let tmp = out_dir.join(format!("{}.tmp.jpg", asset.id));
-    let mut cmd = Command::new(ffmpeg);
+    let mut cmd = crate::quiet(Command::new(ffmpeg));
     cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
     if let Some(d) = asset.media.duration_ticks {
         cmd.args(["-ss", &format!("{:.3}", d as f64 * 0.1 / TICKS_PER_SECOND as f64)]);

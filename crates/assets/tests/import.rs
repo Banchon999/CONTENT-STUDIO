@@ -77,7 +77,7 @@ fn failed_copy_leaves_no_row_and_no_file() {
     let src = common::video(t.path(), "v.mp4");
     let mut p = project(&t);
     // Block the temporary copy target so the copy fails midway through the import.
-    fs::create_dir_all(p.dir().join("assets").join("v.mp4.part")).unwrap();
+    fs::create_dir_all(p.dir().join("assets").join("v.mp4.acs-part")).unwrap();
     let res = import_files(&mut p, &common::ffprobe(), &[src], ImportMode::Copy);
     assert!(matches!(res[0].1, Err(AssetError::Io(_))), "{:?}", res[0].1);
     assert!(list_assets(&p).unwrap().is_empty());

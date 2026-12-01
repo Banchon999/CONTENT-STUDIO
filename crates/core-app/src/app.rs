@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use assets::{AssetError, AssetRecord, ImportMode, MediaKind};
+use assets::{AssetError, AssetRecord, MediaKind};
 use project::{PackError, PackOptions, ProjectError, UnpackOutcome};
 use serde::Serialize;
 use storage::rusqlite::{params, OptionalExtension};
@@ -12,7 +12,8 @@ use storage::rusqlite::{params, OptionalExtension};
 use crate::logging::{init_logging, LogGuard};
 use crate::paths::AppPaths;
 use crate::worker::LazyWorker;
-use crate::workspace::{Lang, ProjectSummary, RecentProject, Workspace, WorkspaceError};
+use crate::workspace::{Lang, ProjectHandle, ProjectSummary, RecentProject, Workspace, WorkspaceError};
+use project::ProjectPackage;
 
 const LANG_KEY: &str = "ui.language";
 
@@ -94,6 +95,7 @@ impl CoreError {
             CoreError::Asset(AssetError::Io(_)) | CoreError::Io(_) => "io_error",
             CoreError::Asset(AssetError::Project(_)) => "project_error",
             CoreError::Pack(PackError::Project(ProjectError::Locked)) => "close_first",
+            CoreError::Pack(PackError::MissingFile { .. }) => "missing_file",
             CoreError::Pack(PackError::HashMismatch { .. } | PackError::Truncated | PackError::Incomplete | PackError::UnsafePath(_)) => {
                 "pack_damaged"
             }
@@ -117,6 +119,16 @@ impl CoreError {
             (CoreError::Asset(AssetError::NotMedia { file, .. }), En) => {
                 format!("\"{}\" is not a video, audio or picture file that can be opened.", file_label(file))
             }
+            (CoreError::Pack(PackError::MissingFile { path }), Th) => format!(
+                "ไม่พบไฟล์ \"{}\" ที่ลิงก์ไว้กับโปรเจกต์ (เดิมอยู่ที่ {}) — ย้ายไฟล์กลับไปไว้ที่เดิมแล้วแพ็กอีกครั้ง",
+                file_label(path),
+                path.display()
+            ),
+            (CoreError::Pack(PackError::MissingFile { path }), En) => format!(
+                "The linked file \"{}\" was not found (it was at {}). Put it back there and pack again.",
+                file_label(path),
+                path.display()
+            ),
             (CoreError::FfmpegMissing, Th) => "ไม่พบ FFmpeg — ติดตั้ง FFmpeg แล้วเปิดแอปใหม่".into(),
             (CoreError::FfmpegMissing, En) => "FFmpeg was not found. Install FFmpeg and restart the app.".into(),
             (e, Th) if e.code() == "close_first" => "โปรเจกต์นี้เปิดอยู่ ปิดแท็บของโปรเจกต์ก่อนแล้วนำเข้าอีกครั้ง".into(),
@@ -248,11 +260,17 @@ impl AppCore {
     }
 
     pub fn project_close(&self, id: &str) -> R<()> {
-        self.with(|i| {
-            i.ws.close_project(id)?;
+        let h = self.with(|i| {
+            let h = i.ws.detach_project(id)?;
             i.ws.save_session()?;
-            Ok(())
-        })
+            Ok(h)
+        })?;
+        // Closing waits for work in progress on this project only, without holding the workspace.
+        let pkg = h.lock().unwrap().take();
+        if let Some(pkg) = pkg {
+            pkg.close().map_err(|e| self.err(WorkspaceError::from(e)))?;
+        }
+        Ok(())
     }
 
     pub fn projects_open(&self) -> Vec<ProjectSummary> {
@@ -263,122 +281,127 @@ impl AppCore {
         self.inner.lock().unwrap().ws.recent(20)
     }
 
-    fn thumbs_dir(ws: &Workspace, project_id: &str) -> PathBuf {
-        ws.paths().project_cache(project_id).join("thumbs")
+    fn thumbs_dir(&self, project_id: &str) -> PathBuf {
+        self.inner.lock().unwrap().ws.paths().project_cache(project_id).join("thumbs")
     }
 
-    fn view(ws: &Workspace, project_id: &str, asset: AssetRecord) -> AssetView {
-        let t = Self::thumbs_dir(ws, project_id).join(format!("{}.jpg", asset.id));
+    fn view(thumbs: &Path, asset: AssetRecord) -> AssetView {
+        let t = thumbs.join(format!("{}.jpg", asset.id));
         AssetView { thumbnail: t.is_file().then_some(t), asset }
     }
 
+    fn handle(&self, project_id: &str) -> Result<ProjectHandle, CoreError> {
+        Ok(self.inner.lock().unwrap().ws.handle(project_id)?)
+    }
+
+    /// Run `f` on an open project while holding only that project's lock.
+    fn on_project<T>(h: &ProjectHandle, id: &str, f: impl FnOnce(&mut ProjectPackage) -> Result<T, CoreError>) -> Result<T, CoreError> {
+        let mut g = h.lock().unwrap();
+        let pkg = g.as_mut().ok_or_else(|| WorkspaceError::NotOpen(id.into()))?;
+        f(pkg)
+    }
+
+    /// Import files one by one. Probing and thumbnails run without any lock; only the copy + row
+    /// insert holds this project's lock, so the rest of the app keeps working.
     pub fn asset_import(&self, project_id: &str, files: &[PathBuf], mode: &str) -> R<Vec<ImportResult>> {
-        let mode = match mode {
-            "copy" => ImportMode::Copy,
-            "link" => ImportMode::Link,
+        let copy = match mode {
+            "copy" => true,
+            "link" => false,
             other => return Err(self.err(CoreError::InvalidInput(format!("import mode {other}")))),
         };
         let lang = self.inner.lock().unwrap().lang;
-        self.with(|i| {
-            let ffprobe = render::locate_ffprobe().ok_or(CoreError::FfmpegMissing)?;
-            let ffmpeg = render::locate_ffmpeg().ok_or(CoreError::FfmpegMissing)?;
-            let results = i.ws.with_project(project_id, |pkg| assets::import_files(pkg, &ffprobe, files, mode))?;
-            let thumbs = Self::thumbs_dir(&i.ws, project_id);
-            Ok(results
-                .into_iter()
-                .map(|(path, r)| match r {
-                    Ok(rec) => {
-                        if rec.media.kind != MediaKind::Audio {
-                            if let Err(e) = assets::thumbnail(&ffmpeg, &rec, &thumbs) {
-                                tracing::warn!(asset = %rec.id, error = %e, "thumbnail failed");
-                            }
+        let h = self.handle(project_id).map_err(|e| self.err(e))?;
+        let ffprobe = render::locate_ffprobe().ok_or(CoreError::FfmpegMissing).map_err(|e| self.err(e))?;
+        let ffmpeg = render::locate_ffmpeg().ok_or(CoreError::FfmpegMissing).map_err(|e| self.err(e))?;
+        let thumbs = self.thumbs_dir(project_id);
+        let mut out = Vec::new();
+        for path in files {
+            let res = (|| -> Result<AssetRecord, CoreError> {
+                let media = assets::probe(&ffprobe, path)?;
+                let json = serde_json::to_string(&media).expect("MediaInfo serializes");
+                let s = Self::on_project(&h, project_id, |pkg| Ok(pkg.import_asset(path, copy, &json, "user").map_err(AssetError::from)?))?;
+                Ok(AssetRecord { id: s.id, file_name: s.file_name, storage: s.storage, path: s.path, media, size: s.size })
+            })();
+            out.push(match res {
+                Ok(rec) => {
+                    if rec.media.kind != MediaKind::Audio {
+                        if let Err(e) = assets::thumbnail(&ffmpeg, &rec, &thumbs) {
+                            tracing::warn!(asset = %rec.id, error = %e, "thumbnail failed");
                         }
-                        ImportResult { path, asset: Some(Self::view(&i.ws, project_id, rec)), error: None }
                     }
-                    Err(e) => {
-                        let e = CoreError::from(e);
-                        tracing::info!(file = %path.display(), code = e.code(), "import rejected");
-                        ImportResult { path, asset: None, error: Some(ErrorPayload { code: e.code().into(), message: e.message(lang) }) }
+                    ImportResult { path: path.clone(), asset: Some(Self::view(&thumbs, rec)), error: None }
+                }
+                Err(e) => {
+                    tracing::info!(file = %path.display(), code = e.code(), error = %e, "import rejected");
+                    let mut message = e.message(lang);
+                    if !matches!(e, CoreError::Asset(AssetError::NotMedia { .. })) {
+                        message = format!("\"{}\": {message}", file_label(path));
                     }
-                })
-                .collect())
-        })
+                    ImportResult { path: path.clone(), asset: None, error: Some(ErrorPayload { code: e.code().into(), message }) }
+                }
+            });
+        }
+        Ok(out)
     }
 
     pub fn assets_list(&self, project_id: &str) -> R<Vec<AssetView>> {
-        self.with(|i| {
-            let list = i.ws.with_project(project_id, |pkg| assets::list_assets(pkg))??;
-            Ok(list.into_iter().map(|a| Self::view(&i.ws, project_id, a)).collect())
-        })
+        (|| {
+            let h = self.handle(project_id)?;
+            let thumbs = self.thumbs_dir(project_id);
+            let list = Self::on_project(&h, project_id, |pkg| Ok(assets::list_assets(pkg)?))?;
+            Ok(list.into_iter().map(|a| Self::view(&thumbs, a)).collect())
+        })()
+        .map_err(|e: CoreError| self.err(e))
     }
 
-    /// The asset's cached thumbnail, made now if missing.
+    /// The asset's cached thumbnail, made now if missing (e.g. the project came from the other PC).
     pub fn asset_thumbnail(&self, project_id: &str, asset_id: &str) -> R<PathBuf> {
-        self.with(|i| {
-            let list = i.ws.with_project(project_id, |pkg| assets::list_assets(pkg))??;
+        (|| {
+            let h = self.handle(project_id)?;
+            let list = Self::on_project(&h, project_id, |pkg| Ok(assets::list_assets(pkg)?))?;
             let rec = list
                 .into_iter()
                 .find(|a| a.id == asset_id)
                 .ok_or_else(|| CoreError::Asset(AssetError::Project(ProjectError::AssetNotFound(asset_id.into()))))?;
-            let out = Self::thumbs_dir(&i.ws, project_id);
+            let out = self.thumbs_dir(project_id);
             let cached = out.join(format!("{asset_id}.jpg"));
             if cached.is_file() {
                 return Ok(cached);
             }
             let ffmpeg = render::locate_ffmpeg().ok_or(CoreError::FfmpegMissing)?;
             Ok(assets::thumbnail(&ffmpeg, &rec, &out)?)
-        })
+        })()
+        .map_err(|e: CoreError| self.err(e))
     }
 
-    /// Pack an open project into `out_dir`. The project is briefly closed (packing needs it closed)
-    /// and reopened in the same tab position.
+    /// Pack an open project into `out_dir`. Packing needs the project closed: it is closed and reopened
+    /// inside its own lock, so its tab stays where it is and other projects keep working.
     pub fn project_pack(&self, project_id: &str, out_dir: &Path) -> R<PackResult> {
-        self.with(|i| {
-            let dir = i
-                .ws
-                .open_projects()
-                .into_iter()
-                .find(|p| p.id == project_id)
-                .ok_or_else(|| WorkspaceError::NotOpen(project_id.into()))?
-                .dir;
-            std::fs::create_dir_all(out_dir)?;
-            i.ws.close_project(project_id)?;
+        (|| {
+            let h = self.handle(project_id)?;
+            let mut g = h.lock().unwrap();
+            let pkg = g.take().ok_or_else(|| WorkspaceError::NotOpen(project_id.into()))?;
+            let dir = pkg.dir().to_path_buf();
+            let closed = pkg.close();
             let opts = PackOptions {
                 collect_external: true,
                 include_snapshots: false,
                 exclude_global_assets: true,
                 machine_label: machine_label(),
             };
-            let packed = project::pack(&dir, out_dir, &opts);
-            let reopened = i.ws.open_project(&dir);
+            let packed = closed.map_err(PackError::from).and_then(|_| project::pack(&dir, out_dir, &opts));
+            *g = Some(ProjectPackage::open(&dir).map_err(WorkspaceError::from)?);
             let m = packed?;
-            reopened?;
             Ok(PackResult { file: out_dir.join(&m.file_name), revision: m.revision })
-        })
+        })()
+        .map_err(|e: CoreError| self.err(e))
     }
 
     /// Import a pack. `keep_copy` imports it as a separate project (the answer to "diverged").
-    /// Imported or replaced projects are opened.
+    /// The local copy is found wherever it lives (open tab, or Recent); imported projects are opened.
     pub fn project_unpack(&self, file: &Path, keep_copy: bool) -> R<UnpackResult> {
-        self.with(|i| {
-            let root = i.ws.paths().projects_root.clone();
-            let outcome = if keep_copy {
-                project::unpack_as_copy(file, &root)?
-            } else {
-                // Comparing with (or replacing) the local copy needs it closed; reopen it afterwards.
-                let info = project::pack_info(file)?;
-                let local = i.ws.open_projects().into_iter().find(|p| p.id == info.project_id);
-                if let Some(p) = &local {
-                    i.ws.close_project(&p.id)?;
-                }
-                let res = project::unpack(file, &root);
-                if let Some(p) = &local {
-                    if let Err(e) = i.ws.open_project(&p.dir) {
-                        tracing::warn!(dir = %p.dir.display(), error = %e, "reopening after unpack failed");
-                    }
-                }
-                res?
-            };
+        (|| {
+            let root = self.inner.lock().unwrap().ws.paths().projects_root.clone();
             let mut r = UnpackResult {
                 outcome: String::new(),
                 path: None,
@@ -387,6 +410,32 @@ impl AppCore {
                 pack_revision: None,
                 project: None,
             };
+            let outcome = if keep_copy {
+                project::unpack_as_copy(file, &root)?
+            } else {
+                let info = project::pack_info(file)?;
+                let (open_local, known_dir) = {
+                    let i = self.inner.lock().unwrap();
+                    match i.ws.summary(&info.project_id) {
+                        Some(s) => (Some((i.ws.handle(&s.id)?, s.dir.clone())), Some(s.dir)),
+                        None => (None, i.ws.recent_dir(&info.project_id)),
+                    }
+                };
+                match open_local {
+                    // Comparing with (or replacing) the open local copy needs it closed; reopen it after.
+                    Some((h, dir)) => {
+                        let mut g = h.lock().unwrap();
+                        if let Some(pkg) = g.take() {
+                            pkg.close().map_err(WorkspaceError::from)?;
+                        }
+                        let res = project::unpack_into(file, &root, Some(&dir));
+                        *g = Some(ProjectPackage::open(&dir).map_err(WorkspaceError::from)?);
+                        res?
+                    }
+                    None => project::unpack_into(file, &root, known_dir.as_deref())?,
+                }
+            };
+            let mut i = self.inner.lock().unwrap();
             match outcome {
                 UnpackOutcome::Imported { path } => {
                     r.outcome = "imported".into();
@@ -411,7 +460,8 @@ impl AppCore {
             }
             i.ws.save_session()?;
             Ok(r)
-        })
+        })()
+        .map_err(|e: CoreError| self.err(e))
     }
 
     /// `not_started` until the first AI job, then `starting` | `ready` | `crashed` | `stopped`.

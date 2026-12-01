@@ -49,10 +49,10 @@ fn leftover_partial_imports_are_removed_when_the_project_opens() {
     let dir = p.dir().to_path_buf();
     p.close().unwrap();
     // The app was killed while copying an import: the .part file has no asset row.
-    std::fs::write(dir.join("assets").join("คลิป.mp4.part"), b"half a file").unwrap();
+    std::fs::write(dir.join("assets").join("คลิป.mp4.acs-part"), b"half a file").unwrap();
     std::fs::write(dir.join("assets").join("keep.mp4"), b"x").unwrap();
     let p = ProjectPackage::open(&dir).unwrap();
-    assert!(!dir.join("assets").join("คลิป.mp4.part").exists());
-    assert!(dir.join("assets").join("keep.mp4").exists(), "only .part files are swept");
+    assert!(!dir.join("assets").join("คลิป.mp4.acs-part").exists());
+    assert!(dir.join("assets").join("keep.mp4").exists(), "only uncommitted .acs-part copies are removed");
     p.close().unwrap();
 }

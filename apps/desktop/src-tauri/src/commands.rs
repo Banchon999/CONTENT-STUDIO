@@ -1,4 +1,5 @@
-//! Tauri commands: thin wrappers over `AppCore`. Slow work runs off the UI thread. Every folder the UI
+//! Tauri commands: thin wrappers over `AppCore`. Every command that touches AppCore is async and runs on
+//! a blocking thread, so the window never freezes while a project is busy (import, pack, unpack). Every folder the UI
 //! may show media from is added to the asset protocol scope at runtime (open projects, linked files,
 //! the thumbnail cache) — nothing else is reachable.
 use std::path::{Path, PathBuf};
@@ -34,42 +35,49 @@ fn allow_assets(app: &AppHandle, list: &[AssetView]) {
 }
 
 #[tauri::command]
-pub fn app_info(core: State<'_, Core>) -> AppInfo {
-    core.app_info()
+pub async fn app_info(core: State<'_, Core>) -> R<AppInfo> {
+    let core = core.inner().clone();
+    blocking(move || Ok(core.app_info())).await
 }
 
 #[tauri::command]
-pub fn set_language(core: State<'_, Core>, lang: String) -> R<()> {
-    core.set_language(&lang)
+pub async fn set_language(core: State<'_, Core>, lang: String) -> R<()> {
+    let core = core.inner().clone();
+    blocking(move || core.set_language(&lang)).await
 }
 
 #[tauri::command]
-pub fn project_create(app: AppHandle, core: State<'_, Core>, name: String, parent: Option<PathBuf>) -> R<ProjectSummary> {
-    let s = core.project_create(&name, parent.as_deref())?;
+pub async fn project_create(app: AppHandle, core: State<'_, Core>, name: String, parent: Option<PathBuf>) -> R<ProjectSummary> {
+    let core = core.inner().clone();
+    let s = blocking(move || core.project_create(&name, parent.as_deref())).await?;
     allow_dir(&app, &s.dir);
     Ok(s)
 }
 
 #[tauri::command]
-pub fn project_open(app: AppHandle, core: State<'_, Core>, dir: PathBuf) -> R<ProjectSummary> {
-    let s = core.project_open(&dir)?;
+pub async fn project_open(app: AppHandle, core: State<'_, Core>, dir: PathBuf) -> R<ProjectSummary> {
+    let core = core.inner().clone();
+    let s = blocking(move || core.project_open(&dir)).await?;
     allow_dir(&app, &s.dir);
     Ok(s)
 }
 
 #[tauri::command]
-pub fn project_close(core: State<'_, Core>, id: String) -> R<()> {
-    core.project_close(&id)
+pub async fn project_close(core: State<'_, Core>, id: String) -> R<()> {
+    let core = core.inner().clone();
+    blocking(move || core.project_close(&id)).await
 }
 
 #[tauri::command]
-pub fn projects_open(core: State<'_, Core>) -> Vec<ProjectSummary> {
-    core.projects_open()
+pub async fn projects_open(core: State<'_, Core>) -> R<Vec<ProjectSummary>> {
+    let core = core.inner().clone();
+    blocking(move || Ok(core.projects_open())).await
 }
 
 #[tauri::command]
-pub fn projects_recent(core: State<'_, Core>) -> Vec<RecentProject> {
-    core.projects_recent()
+pub async fn projects_recent(core: State<'_, Core>) -> R<Vec<RecentProject>> {
+    let core = core.inner().clone();
+    blocking(move || Ok(core.projects_recent())).await
 }
 
 #[tauri::command]
@@ -88,8 +96,9 @@ pub async fn asset_import(
 }
 
 #[tauri::command]
-pub fn assets_list(app: AppHandle, core: State<'_, Core>, project_id: String) -> R<Vec<AssetView>> {
-    let list = core.assets_list(&project_id)?;
+pub async fn assets_list(app: AppHandle, core: State<'_, Core>, project_id: String) -> R<Vec<AssetView>> {
+    let core = core.inner().clone();
+    let list = blocking(move || core.assets_list(&project_id)).await?;
     allow_assets(&app, &list);
     Ok(list)
 }
@@ -117,8 +126,9 @@ pub async fn project_unpack(app: AppHandle, core: State<'_, Core>, file: PathBuf
 }
 
 #[tauri::command]
-pub fn worker_status(core: State<'_, Core>) -> String {
-    core.worker_status()
+pub async fn worker_status(core: State<'_, Core>) -> R<String> {
+    let core = core.inner().clone();
+    blocking(move || Ok(core.worker_status())).await
 }
 
 /// Scripted UI check (`ACS_E2E_SCRIPT=1`): the clip to import and where to report.
