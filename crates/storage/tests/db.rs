@@ -17,9 +17,11 @@ fn project_db_runs_migrations_once_and_enables_wal_and_fks() {
             assert_eq!(n, 1, "missing table {table}");
         }
     }
+    let first: i64 = open_project_db(&path).unwrap().query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0)).unwrap();
     let conn = open_project_db(&path).unwrap();
     let versions: i64 = conn.query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0)).unwrap();
-    assert_eq!(versions, 1, "migration must not re-run");
+    assert!(first >= 2, "all project migrations applied");
+    assert_eq!(versions, first, "migrations must not re-run on reopen");
 }
 
 #[test]
